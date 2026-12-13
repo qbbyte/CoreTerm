@@ -36,7 +36,7 @@ MobaXterm 功能全但只跑在 Windows 且体积大，Tabby 是 Electron，Fina
 
 ### 连接与认证
 
-- 密码、私钥（含带口令的加密私钥，RSA 自动协商 `server-sig-algs`）、系统 ssh-agent 三种认证形态；连接超时 15 秒。
+- 密码、私钥（含带口令的加密私钥，RSA 自动协商 `server-sig-algs`）、系统 ssh-agent 三种认证形态；密码被拒时自动再走 keyboard-interactive，服务器要 OTP / 二次口令会弹窗收答案（答案只用于这次连接，不落盘）。连接超时 15 秒，等待验证码最多 2 分钟。
 - **host key 校验走 `known_hosts` + TOFU**：首连弹指纹确认，确认后按 OpenSSH 兼容格式落盘；指纹变化直接阻断，给出「已保存 / 本次提供」两个指纹，要手动移除旧记录才会重连。
 - **断线自动重连**：非主动断开时每 3 秒重试、最多 3 次，连上即清零；主机密钥变更属于安全事件，立即停下交给人处理。
 - **经由代理 / 跳板机**：SOCKS5 前置代理，或多跳跳板链 —— 一串跳板逐层 `direct-tcpip` 往里穿，每跳可独立配用户名、密码或私钥；每台机器的指纹各按自己的 `known_hosts` 记录校验。单跳会话一键保存，编辑时还能继续加跳。
@@ -46,12 +46,20 @@ MobaXterm 功能全但只跑在 Windows 且体积大，Tabby 是 Electron，Fina
 
 - 每个标签一份独立 xterm 实例与一条 SSH 会话，切标签只改可见性不重连；关标签必然 `ssh_disconnect`。
 - 输出经 **base64 + 流式 TextDecoder** 送到 xterm，跨包截断的多字节字符不乱码；优先 WebGL 渲染，不可用时自动回退。
+- **会话级字符集**：状态栏右下角的编码按钮可在 UTF-8 / GBK / GB18030 / Big5 / Shift_JIS / EUC-JP / EUC-KR / Latin-1 之间切，切完不用重连，只影响之后收到的字节（屏幕上已有的字符不重排）；值跟着会话存进 `sessions.json`，下次连同一台老机器不用再改。
+- **自动会话日志**：会话可勾选「自动记录终端输出」，连上就把原始字节落盘（含颜色与光标控制，`cat` 或支持 ANSI 的编辑器能还原现场），一条连接一个文件、文件名带时间戳，断开不会被下一次覆盖。文件在接入 PTY 时开好，登录 banner 与首个提示符不会漏；终端工具栏显示「录制中」红点，鼠标悬停能看到文件路径。SSH 与本地终端都覆盖。
+- **工作区恢复**：退出时的标签、顺序、分屏方向与当前所在页面（终端 / 主机库 / 批量）都会记住，下次启动原样捡回来。能自己认证的会话（agent / 私钥 / 已存密码）恢复后自动重连，其余停在未连接状态并提示重新输入密码；已被删除的会话不留空标签。本地终端标签一并重建并直接起 shell。
 - **识别远端系统**：连上后读一次 `/etc/os-release` 与 `uname -s`（没有 `os-release` 的老系统接着看 `/etc/redhat-release`、`/etc/alpine-release` 等标记文件），把发行版与版本存回会话，主机列表按系统显示官方彩色 logo（Ubuntu 橙圈、Debian 螺旋、Fedora 的 f、Rocky 的山、FreeBSD 的小恶魔…），断开与重启后依然在。失败不影响连接，可手动重跑识别。
 - **分屏**：当前标签切成左右或上下两块，各跑一条独立连接，对照日志不用来回切。
 - **命令广播**：当前终端的输入同时发往其它已连接会话，一次性在几台机器上跑同一条命令；开启后顶部有红色提示条，只能手动关，且不持久化。
 - **快捷命令 + 最近历史**：常用命令存一条，点一下插到提示符（不自动回车）；历史按时间倒序，行首带空格的命令不记。
 - **拖拽插入路径**：文件拖到终端画布，松手把本地绝对路径以 POSIX 单引号转义后粘到当前命令后。
 - 输出里的 URL 可单击，用系统默认浏览器打开；回滚缓冲可导出成纯文本 `.log`。
+
+### 本地终端
+
+- **本机 shell 与 WSL**：主机库右上角「本地终端」列出探测到的 PowerShell 7 / Windows PowerShell / cmd 与已安装的 WSL 发行版，选中即开标签。Windows 走 ConPTY、macOS / Linux 走 pty，交互式程序、方向键、补全都正常。它和 SSH 终端共用同一套渲染、分屏、查找、历史与拖路径；SFTP、监控、端口这些依赖远端的页签在本地标签下自动留空。
+- 本地会话不落盘（没有地址和凭据可存），关掉标签就没了；它的输入、尺寸、关闭与 SSH 终端走同一条命令，后端按会话 id 路由。
 
 ### 文件（SFTP）
 
@@ -204,14 +212,16 @@ src/
   main.ts               挂载入口，按顺序引入设计令牌与全局样式
   App.vue               主网格（56 / 1fr / 280–760，行 40 / 1fr / 24）
   types/index.ts        前后端共享类型（SessionMeta / RemoteEntry / TransferTask / ForwardRule…）
-  api/                  38 个 Tauri 命令的薄封装，命令名与参数名只出现在这里
-    ssh.ts sftp.ts forward.ts sysmon.ts ports.ts session.ts credential.ts local.ts
-    osprobe.ts logtail.ts
+  api/                  46 个 Tauri 命令的薄封装，命令名与参数名只出现在这里
+    ssh.ts sftp.ts forward.ts sysmon.ts ports.ts session.ts sessionlog.ts credential.ts
+    local.ts localterm.ts osprobe.ts logtail.ts
   stores/               状态与行为，全部单向依赖 state.ts
     state.ts            唯一的 reactive 单例
     persist.ts          localStorage 读写（主题 / 字体 / 脚本 / 快捷命令 / 历史 / 事件日志）
     ui.ts               主题、字体、登录脚本、面板开关
     session.ts          会话列表与标签，连接状态按标签镜像到 store.conn；系统信息回写
+    sessionlog.ts       自动会话日志：是否记录、文件名、录制中标记
+    workspace.ts        标签 / 分屏 / 所在页面的恢复与持久化
     groups.ts           分组目录：空目录持久化、同级手动顺序、目录级移动 / 改名 / 解散
     sftp.ts             远端目录浏览与上传下载发起
     forward.ts          端口转发规则（-L / -D / -R）的镜像、持久化与操作
@@ -225,6 +235,7 @@ src/
   store.ts              兼容层，仅 `export * from "./stores"`
   utils/error.ts        统一错误文案（AppError → 可读消息）
   utils/bytes.ts        base64 → 字节、按编码标签建 TextDecoder
+  utils/encoding.ts     终端字符集的候选清单与标签归一（空值 / 非法标签退回 UTF-8）
   utils/transfer.ts     传输进度与状态标签（抽成纯函数，便于脱离组件单测）
   utils/virtual.ts      虚拟滚动的可视区间计算（空表、滚到底、不足一屏都有用例）
   composables/
@@ -260,9 +271,10 @@ src-tauri/
   src/error.rs          AppError（thiserror 派生）+ 手写序列化契约
   src/events.rs         EventSink 端口与事件负载
   src/adapters/         EventSink 的 Tauri 实现，唯一接触 AppHandle 的地方
-  src/commands/         38 个命令的薄壳，按领域拆成十余个文件
+  src/commands/         46 个命令的薄壳，按领域拆成十余个文件
   src/domain/           ssh（含 forward / proxy / sftp）/ sysmon / ports / sessions /
-                        creds / localfs / osprobe / logtail，纯逻辑、可单测
+                        creds / localfs / localterm / sessionlog / osprobe / logtail，
+                        纯逻辑、可单测
 ```
 
 Rust 侧分层的关键约束：`domain/` 里不允许出现 `tauri::`，事件通过 `EventSink` 端口回调，由 `adapters/tauri_sink.rs` 注入。这样领域逻辑能脱离 Tauri 单测（`cargo test --lib`）。
@@ -273,8 +285,10 @@ Rust 侧分层的关键约束：`domain/` 里不允许出现 `tauri::`，事件�
 
 | 内容 | 路径 | 说明 |
 | --- | --- | --- |
-| 会话 | `%APPDATA%\CoreTerm\sessions.json` | 主机、端口、用户名、认证方式、私钥路径、识别到的系统；勾了「记住密码」也只有 `savePassword` 布尔，没有密码本身 |
+| 会话 | `%APPDATA%\CoreTerm\sessions.json` | 主机、端口、用户名、认证方式、私钥路径、终端字符集、识别到的系统；勾了「记住密码」也只有 `savePassword` 布尔，没有密码本身 |
 | 已知主机 | `%APPDATA%\CoreTerm\known_hosts` | OpenSSH 兼容格式，可直接 `ssh-keygen -F <host>` 查；指纹变了要删对应行才会重新弹确认 |
+| 会话日志 | `%APPDATA%\CoreTerm\logs\` | 开了「自动记录」的会话每次连接写一个 `<会话名>-YYYYMMDD-HHMMSS.log`，原始字节（含颜色），不自动清理 |
+| 工作区 | localStorage `coreterm.workspace` | 标签 id、顺序、分屏方向、当前页面；localStorage 不可用就退化成「不恢复」，不影响启动 |
 | 密码 | 系统凭据库 | 服务名 `CoreTerm`，账号为 `用户名@主机:端口`；Windows 凭据管理器 / macOS 钥匙串 / Linux Secret Service，按当前登录用户加密 |
 | 界面偏好 | WebView 的 localStorage | `coreterm.uiTheme`、`coreterm.termTheme`、`coreterm.termFont`、`coreterm.osIconBrand`、`coreterm.loginScript`、`coreterm.layout`、`coreterm.logs` 等 |
 
@@ -294,8 +308,8 @@ Rust 侧分层的关键约束：`domain/` 里不允许出现 `tauri::`，事件�
 
 clippy 在 `Cargo.toml` 的 `[lints]` 里开了 pedantic 全档，CI 再加 `-D warnings`，警告直接算失败。
 
-- **Rust 侧 59 项单测**：分段解析、目录遍历、编码探测、SOCKS5 握手、凭据读写、`os-release` 解析与族归纳、日志尾读等纯逻辑；领域层不出现 `tauri::`，因此能脱离窗口运行。
-- **前端 111 项单测**：大小 / 速度 / 时间格式化、错误文案兜底、base64 解码与非法编码回退、传输进度边界（0 字节、传完但对不齐、超量）、品牌色对比度校正、分组树（多级计数、空目录、手动顺序）、事件日志落盘的脏数据与上限。有业务价值的计算尽量留在 `utils/`，组件只做装配。
+- **Rust 侧 70 项单测**：分段解析、目录遍历、编码探测、SOCKS5 握手、凭据读写、`os-release` 解析与族归纳、日志尾读、本地 pty 起停、会话日志文件名与原始字节落盘等纯逻辑；领域层不出现 `tauri::`，因此能脱离窗口运行。
+- **前端 120 项单测**：大小 / 速度 / 时间格式化、错误文案兜底、base64 解码与非法编码回退、终端字符集标签归一、工作区快照的脏数据校验、传输进度边界（0 字节、传完但对不齐、超量）、品牌色对比度校正、分组树（多级计数、空目录、手动顺序）、事件日志落盘的脏数据与上限。有业务价值的计算尽量留在 `utils/`，组件只做装配。
 
 ## 已知限制与路线图
 
@@ -313,6 +327,10 @@ clippy 在 `Cargo.toml` 的 `[lints]` 里开了 pedantic 全档，CI 再加 `-D 
 - **单次传输上限 20000 个文件**，超出直接中止并提示先打包。
 - **空目录只保留手动建过的那部分**：目录若是从主机推导出来的（比如手填分组带出来的），最后一台主机移走后它仍会消失，不会自动转成空目录；想要留住就先手动建一次。
 - **会话包导出可以按分组挑**：导出时能勾掉不需要的分组，包里只留勾中的主机与对应的已存密码；导入仍然是「已存在就跳过」，同名不同地址的会话会被当作不同主机建两条，不做合并。
+- **终端字符集按会话手选，不做自动探测**：终端是持续流，没有文件头可嗅，前几个字节猜错就是整屏乱码且回退不及；默认 UTF-8，连 GBK / Big5 的老系统时在状态栏切一次，值会跟着会话记住。
+- **会话日志不自动清理、只记终端输出**：每次连接都会新建一个文件（重连也算一次），没有任何保留策略，长期开着要自己清 `logs` 目录；记的是 PTY 输出，SFTP 操作、批量执行这类不经过终端的动作不在里面。
+- **工作区只恢复布局，不恢复终端屏幕**：回滚缓冲与滚动位置都不存，恢复出来的标签是干净的新连接（自动重连的也是）；要回看历史内容请看 `logs` 目录里的会话日志。
+- **本地终端不进 `sessions.json`**：它没有地址与凭据，主机库与「会话包」导出里都不会出现；重启后靠工作区记录按原来的 shell 重建，历史输出不留。
 - **SFTP 权限只能改数字 `uid` / `gid`**：服务端不返回用户名时没法按名字填；`setstat` 本身不带名字解析。
 - **macOS 包未签名未公证**，首次打开需要右键「打开」或去掉隔离属性。
 - **没有自动更新**，新版本要手动去 Releases 下载覆盖安装。
