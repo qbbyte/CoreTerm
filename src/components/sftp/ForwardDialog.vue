@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-vue-next";
 import type { ForwardKind, ForwardRule } from "../../types";
+import { isImeEnter } from "../../utils/keyboard";
 import {
   bookmarkOf,
   forwardKindLabel,
@@ -147,6 +148,12 @@ function fillFrom(f: ForwardRule) {
   destHost.value = f.destHost;
   destPort.value = f.destPort || null;
   err.value = "";
+}
+
+// 备注 / 地址里可能有中文：组词回车只选词，不提交新建
+function onFormEnter(e: KeyboardEvent) {
+  if (isImeEnter(e)) return;
+  void submit();
 }
 
 async function submit() {
@@ -398,7 +405,7 @@ onMounted(() => {
             </ul>
           </div>
 
-          <div class="fw-form" @keyup.enter="submit">
+          <div class="fw-form" @keydown.enter="onFormEnter">
             <div class="fw-seg">
               <button :class="{ on: kind === 'local' }" @click="kind = 'local'">
                 本地 -L

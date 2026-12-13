@@ -53,6 +53,7 @@ import {
   underGroup,
   type GroupNode,
 } from "../utils/groups";
+import { isImeEnter } from "../utils/keyboard";
 import type { SessionMeta } from "../types";
 
 const q = ref("");
@@ -80,6 +81,22 @@ async function doQuick() {
   quick.value = "";
   quickErr.value = "";
   quickEl.value?.blur();
+}
+
+// 中文输入法按回车是在选词，不能拿半截拼音去连接
+function onQuickEnter(e: KeyboardEvent) {
+  if (isImeEnter(e)) return;
+  void doQuick();
+}
+
+function onCreateEnter(e: KeyboardEvent) {
+  if (isImeEnter(e)) return;
+  commitCreate();
+}
+
+function onRenameEnter(e: KeyboardEvent) {
+  if (isImeEnter(e)) return;
+  commitRename();
 }
 
 /** 搜索框：Ctrl+Shift+F 从终端或别的页面跳过来时聚焦并全选 */
@@ -492,7 +509,7 @@ async function probeNow(s: SessionMeta) {
           class="quick"
           placeholder="user@host 回车直连"
           spellcheck="false"
-          @keydown.enter="doQuick"
+          @keydown.enter="onQuickEnter"
           @keydown.esc="quick = ''"
         />
         <span v-if="quickErr" class="quick-err">{{ quickErr }}</span>
@@ -552,7 +569,7 @@ async function probeNow(s: SessionMeta) {
             placeholder="目录名，可用 / 分层"
             spellcheck="false"
             @click.stop
-            @keyup.enter="commitCreate"
+            @keydown.enter="onCreateEnter"
             @keyup.esc="creating = false"
             @blur="commitCreate"
           />
@@ -591,7 +608,7 @@ async function probeNow(s: SessionMeta) {
             class="tinput"
             spellcheck="false"
             @click.stop
-            @keyup.enter="commitRename"
+            @keydown.enter="onRenameEnter"
             @keyup.esc="renaming = null"
             @blur="commitRename"
             :ref="(el) => (renameEl = el as HTMLInputElement | null)"

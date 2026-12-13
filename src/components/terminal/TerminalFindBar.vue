@@ -4,6 +4,7 @@
  */
 import { onMounted, ref } from "vue";
 import { ChevronDown, ChevronUp, Search } from "lucide-vue-next";
+import { isImeEnter } from "../../utils/keyboard";
 
 const text = defineModel<string>({ required: true });
 
@@ -15,6 +16,14 @@ onMounted(() => {
   input.value?.focus();
   input.value?.select();
 });
+
+// 组词时的回车交给输入法选词，不要跳下一个结果
+function onEnter(e: KeyboardEvent) {
+  if (isImeEnter(e)) return;
+  e.preventDefault();
+  if (e.shiftKey) emit("prev");
+  else emit("next");
+}
 </script>
 
 <template>
@@ -26,7 +35,7 @@ onMounted(() => {
       class="find-input"
       placeholder="在终端中查找"
       spellcheck="false"
-      @keydown.enter.prevent="($event.shiftKey ? emit('prev') : emit('next'))"
+      @keydown.enter="onEnter"
       @keydown.esc.prevent="emit('close')"
     />
     <button class="find-btn" title="上一个（Shift+Enter）" @click="emit('prev')">

@@ -7,6 +7,7 @@
 
 import { nextTick, onMounted, ref, watch } from "vue";
 import type { EditingState } from "./useFileActions";
+import { isImeEnter } from "../../utils/keyboard";
 
 const props = defineProps<{
   modelValue: EditingState;
@@ -36,6 +37,12 @@ function onInput(e: Event) {
   const value = (e.target as HTMLInputElement).value;
   emit("update:modelValue", { ...props.modelValue, value });
 }
+
+// 中文文件名按回车是在选词：别拿半截名字去建目录或改名
+function onEnter(e: KeyboardEvent) {
+  if (isImeEnter(e)) return;
+  emit("submit");
+}
 </script>
 
 <template>
@@ -47,7 +54,7 @@ function onInput(e: Event) {
       class="edit-input"
       spellcheck="false"
       @input="onInput"
-      @keyup.enter="emit('submit')"
+      @keydown.enter="onEnter"
       @keyup.esc="emit('cancel')"
     />
     <button class="mini-btn primary" :disabled="busy || !modelValue.value.trim()" @click="emit('submit')">

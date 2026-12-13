@@ -8,6 +8,7 @@
 
 import { CornerLeftUp, Folder, PencilLine } from "lucide-vue-next";
 import { listDir, store } from "../../store";
+import { isImeEnter } from "../../utils/keyboard";
 import { usePathBar } from "./usePathBar";
 
 const {
@@ -34,6 +35,13 @@ async function up() {
   if (!p || p === "/") return;
   await listDir(p.slice(0, p.lastIndexOf("/")) || "/");
 }
+
+/** 组词中的回车留给输入法选词，别拿着半截路径去跳转 */
+function onEnter(e: KeyboardEvent) {
+  if (isImeEnter(e)) return;
+  e.preventDefault();
+  onPathEnter();
+}
 </script>
 
 <template>
@@ -54,7 +62,7 @@ async function up() {
       class="path-input"
       spellcheck="false"
       placeholder="/var/log"
-      @keydown.enter.prevent="onPathEnter"
+      @keydown.enter="onEnter"
       @keydown.esc.prevent="cancelPath"
       @keydown.down.prevent="moveHist(1)"
       @keydown.up.prevent="moveHist(-1)"

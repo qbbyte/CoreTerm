@@ -20,6 +20,7 @@ import {
 } from "lucide-vue-next";
 
 import { store } from "../../store";
+import { isImeEnter } from "../../utils/keyboard";
 import {
   PRESET_FILES,
   clearTail,
@@ -93,6 +94,12 @@ async function toggle() {
   await startTail(store.conn.sessionId, target.value, mode.value, Number(lines.value) || 200);
 }
 
+// 服务名 / 路径里可能有中文：组词回车交给输入法，不启动跟读
+function onTargetEnter(e: KeyboardEvent) {
+  if (isImeEnter(e)) return;
+  void toggle();
+}
+
 function fillFrom(path: string) {
   target.value = path;
 }
@@ -129,7 +136,7 @@ onMounted(() => {
         :list="mode === 'file' ? 'svc-presets' : undefined"
         :placeholder="mode === 'file' ? '/var/log/nginx/error.log' : 'nginx.service / sshd'"
         spellcheck="false"
-        @keyup.enter="toggle"
+        @keydown.enter="onTargetEnter"
       />
       <datalist id="svc-presets">
         <option v-for="p in PRESET_FILES" :key="p" :value="p" />

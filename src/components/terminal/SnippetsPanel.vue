@@ -21,6 +21,7 @@ import {
   useSnippet,
 } from "../../store";
 import { useFocusTrap } from "../../composables/useFocusTrap";
+import { isImeEnter } from "../../utils/keyboard";
 
 /** 正在编辑的条目；`id` 为空表示新增 */
 const draft = reactive({ id: "", name: "", command: "" });
@@ -66,10 +67,15 @@ function startEdit(s: Snippet) {
   editing.value = true;
 }
 
+// 快捷命令名常用中文：组词中的回车只选词，不保存
+function onNameEnter(e: KeyboardEvent) {
+  if (isImeEnter(e)) return;
+  submit();
+}
+
 function submit() {
   const command = draft.command.trim();
-  if (!command) return;
-  saveSnippet({
+  if (!command) return;  saveSnippet({
     id: draft.id || crypto.randomUUID(),
     name: draft.name.trim() || command.split(/\s+/)[0] || "命令",
     command,
@@ -170,7 +176,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
                 class="sn-input"
                 placeholder="名称（例如：看 nginx 日志）"
                 spellcheck="false"
-                @keyup.enter="submit"
+                @keydown.enter="onNameEnter"
               />
               <textarea
                 v-model="draft.command"
