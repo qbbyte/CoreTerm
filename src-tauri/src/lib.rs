@@ -5,7 +5,9 @@ mod domain;
 mod error;
 mod events;
 
+use domain::localterm::LocalState;
 use domain::logtail::LogTailState;
+use domain::sessionlog::SessionLogState;
 use domain::ssh::SshState;
 
 /// 启动应用：注册插件、托管连接状态、挂上全部命令。
@@ -20,12 +22,17 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .manage(SshState::default())
+        .manage(LocalState::default())
         .manage(LogTailState::default())
+        .manage(SessionLogState::default())
         .invoke_handler(tauri::generate_handler![
             commands::ssh::ssh_connect,
             commands::ssh::pty_input,
             commands::ssh::pty_resize,
             commands::ssh::ssh_disconnect,
+            commands::ssh::ssh_auth_reply,
+            commands::localterm::local_shells,
+            commands::localterm::local_open,
             commands::batch::batch_exec,
             commands::forward::forward_start,
             commands::forward::forward_stop,
@@ -56,6 +63,8 @@ pub fn run() {
             commands::session::session_delete,
             commands::session::sessions_path,
             commands::session::ssh_config_scan,
+            commands::sessionlog::session_log_stop,
+            commands::sessionlog::session_logs_dir,
             commands::credential::cred_save,
             commands::credential::cred_get,
             commands::credential::cred_delete,
