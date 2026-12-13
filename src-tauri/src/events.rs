@@ -26,6 +26,12 @@ pub const LOG_EXIT: &str = "log:exit";
 /// 交互式认证（keyboard-interactive）提问：服务端要 OTP / 二次口令时发给前端。
 pub const AUTH_PROMPT: &str = "auth:prompt";
 
+/// 应用级提示：后端遇到不影响连接、但用户该知道的异常时推给事件日志。
+///
+/// 目前用于 `ForwardAgent` 桥接失败 —— 连接照常可用，只是远端拿不到本机 agent，
+/// 之前这种情况是静默的，用户只会在远端敲 `ssh` 时莫名被拒。
+pub const NOTICE: &str = "app:notice";
+
 #[derive(Clone, Serialize)]
 pub struct PtyData {
     pub id: String,
@@ -69,6 +75,19 @@ pub trait EventSink: Send + Sync + 'static {
     fn log_exit(&self, payload: LogExit);
     /// 认证阶段需要用户输入（验证码、二次口令）时调用，前端弹窗收答案。
     fn auth_prompt(&self, payload: AuthPrompt);
+    /// 非致命异常：前端直接写进事件日志，不打断任何流程。
+    fn notice(&self, payload: Notice);
+}
+
+/// 一条应用级提示，字段与前端事件日志的条目一一对应。
+#[derive(Clone, Serialize)]
+pub struct Notice {
+    /// `info` / `warn` / `error`，前端按这个选颜色
+    pub level: String,
+    /// 事件日志里的分类名，如 `ForwardAgent`
+    pub scope: String,
+    /// 直接给用户看的说明，别写成英文错误码
+    pub text: String,
 }
 
 /// 一次交互式认证提问。

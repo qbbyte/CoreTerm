@@ -416,7 +416,9 @@ mod tests {
     use std::time::Duration;
 
     use super::{close, open, resolve, LocalOpts, LocalState, SessionLogState};
-    use crate::events::{AuthPrompt, EventSink, LogData, LogExit, PtyData, PtyExit, TransferProgress};
+    use crate::events::{
+        AuthPrompt, EventSink, LogData, LogExit, Notice, PtyData, PtyExit, TransferProgress,
+    };
 
     /// 只关心"能不能起来"，不校验输出内容：不同 shell 的提示符千差万别
     struct NullSink;
@@ -428,6 +430,7 @@ mod tests {
         fn log_data(&self, _payload: LogData) {}
         fn log_exit(&self, _payload: LogExit) {}
         fn auth_prompt(&self, _payload: AuthPrompt) {}
+        fn notice(&self, _payload: Notice) {}
     }
 
     #[test]

@@ -6,7 +6,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::domain::sessionlog::{self, SessionLogState};
 use crate::events::{
-    self, AuthPrompt, EventSink, LogData, LogExit, PtyData, PtyExit, TransferProgress,
+    self, AuthPrompt, EventSink, LogData, LogExit, Notice, PtyData, PtyExit, TransferProgress,
 };
 
 /// 包一层 `AppHandle`，让领域层不必认识 Tauri。
@@ -59,5 +59,9 @@ impl EventSink for TauriSink {
 
     fn auth_prompt(&self, payload: AuthPrompt) {
         let _ = self.app.emit(events::AUTH_PROMPT, payload);
+    }
+
+    fn notice(&self, payload: Notice) {
+        let _ = self.app.emit(events::NOTICE, payload);
     }
 }

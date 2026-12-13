@@ -14,12 +14,15 @@ import SettingsDialog from "./components/SettingsDialog.vue";
 import ForwardDialog from "./components/sftp/ForwardDialog.vue";
 import AuthPromptDialog from "./components/AuthPromptDialog.vue";
 import { store, loadSessions, restoreWorkspace, setupWorkspacePersist, initTransferEvents, initLogTailEvents, closeTab, cycleTab, focusHostSearch, jumpTab } from "./store";
-import type { AuthPrompt } from "./types";
+import { pushLog } from "./stores/eventlog";
+import type { AppNotice, AuthPrompt } from "./types";
 import { applyLayout, readLayout, useResizer } from "./composables/useResizer";
 
 const toolHandle = ref<HTMLElement | null>(null);
 /** 认证提问的监听句柄：退出时解绑 */
 let unlistenAuth: UnlistenFn | null = null;
+/** 应用级提示（目前是 ForwardAgent 失败）的监听句柄 */
+let unlistenNotice: UnlistenFn | null = null;
 
 /* 上限都给终端留 620：拖到终端放不下一行命令就没意义了 */
 const { dragging: toolDragging } = useResizer(toolHandle, {
@@ -98,11 +101,18 @@ onMounted(async () => {
   }).then((fn) => {
     unlistenAuth = fn;
   });
+  // 后端推来的非致命异常：直接落到事件日志，不弹窗打断操作
+  void listen<AppNotice>("app:notice", (e) => {
+    pushLog(e.payload.level, e.payload.scope, e.payload.text);
+  }).then((fn) => {
+    unlistenNotice = fn;
+  });
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown);
   unlistenAuth?.();
+  unlistenNotice?.();
 });
 </script>
 
