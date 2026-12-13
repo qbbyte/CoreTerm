@@ -23,6 +23,9 @@ pub const LOG_DATA: &str = "log:data";
 /// 服务器日志跟读结束（远端 EOF、通道断开或用户停止）。
 pub const LOG_EXIT: &str = "log:exit";
 
+/// 交互式认证（keyboard-interactive）提问：服务端要 OTP / 二次口令时发给前端。
+pub const AUTH_PROMPT: &str = "auth:prompt";
+
 #[derive(Clone, Serialize)]
 pub struct PtyData {
     pub id: String,
@@ -64,6 +67,36 @@ pub trait EventSink: Send + Sync + 'static {
     fn transfer(&self, payload: TransferProgress);
     fn log_data(&self, payload: LogData);
     fn log_exit(&self, payload: LogExit);
+    /// 认证阶段需要用户输入（验证码、二次口令）时调用，前端弹窗收答案。
+    fn auth_prompt(&self, payload: AuthPrompt);
+}
+
+/// 一次交互式认证提问。
+///
+/// `requestId` 是回答时的票据：认证可能同时发生在几条连接上（多标签、
+/// 批量执行），靠它把答案送回正确的那一条。
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthPrompt {
+    pub request_id: String,
+    /// 发起连接的标签 id；批量执行等无标签场景为空串
+    pub client_id: String,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    /// 服务端给的提示名，通常是 "password" / "Verification code"
+    pub name: String,
+    /// 服务端的说明文字，可能为空
+    pub instructions: String,
+    pub prompts: Vec<AuthPromptItem>,
+}
+
+/// 一条问题。`echo` 为假时前端按密码框渲染（验证码一般也不该明文回显）。
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthPromptItem {
+    pub text: String,
+    pub echo: bool,
 }
 
 /// 一段日志文本。远端一次可能推半行，前端按行拼。

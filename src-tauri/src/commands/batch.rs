@@ -3,8 +3,9 @@
 //! 并发在**前端**控制（一批几十台时，浏览器那边更容易做限流、逐台落结果），
 //! 这里只负责"给定一台主机 + 一条命令，把输出拿回来"这一件事。
 
-use tauri::State;
+use tauri::{AppHandle, State};
 
+use crate::adapters::tauri_sink::sink_of;
 use crate::domain::ssh::{self, ConnectOpts, ExecOutput, SshState};
 use crate::error::AppResult;
 
@@ -14,6 +15,7 @@ use crate::error::AppResult;
 /// 由前端提示"先在终端里连一次确认指纹"。
 #[tauri::command]
 pub async fn batch_exec(
+    app: AppHandle,
     state: State<'_, SshState>,
     opts: ConnectOpts,
     command: String,
@@ -23,5 +25,6 @@ pub async fn batch_exec(
         return Err(crate::error::AppError::other("命令不能为空"));
     }
     let deadline = std::time::Duration::from_secs(timeout_secs.clamp(5, 600));
-    ssh::exec_once(state.inner(), &opts, &command, deadline).await
+    // 批量执行的机器若开了 2FA，提问同样走同一个弹窗，不能闷在后台
+    ssh::exec_once(state.inner(), &opts, &command, deadline, &sink_of(&app)).await
 }

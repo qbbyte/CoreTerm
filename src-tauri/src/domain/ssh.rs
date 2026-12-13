@@ -18,16 +18,17 @@ use russh::Signer;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, RwLock};
+use tokio::sync::{mpsc, oneshot, RwLock};
 use tokio::time::timeout;
 
 use crate::config::{
-    CONNECT_TIMEOUT, DEFAULT_PTY_COLS, DEFAULT_PTY_ROWS, KEEPALIVE_INTERVAL,
+    AUTH_PROMPT_TIMEOUT, CONNECT_TIMEOUT, DEFAULT_PTY_COLS, DEFAULT_PTY_ROWS, KEEPALIVE_INTERVAL,
     KEEPALIVE_MAX_MISSED, MAX_EXEC_BYTES, PTY_COLS_RANGE, PTY_ROWS_RANGE, TERM_TYPE,
 };
-use crate::events::{EventSink, PtyData, PtyExit};
+use crate::events::{AuthPrompt, AuthPromptItem, EventSink, PtyData, PtyExit};
 use crate::error::{AppError, AppResult};
 
+use super::sessionlog::{self, SessionLogState};
 use super::sysmon::Prev;
 
 // ---------------------------------------------------------------- 主机密钥校验
@@ -171,6 +172,15 @@ pub struct ConnectOpts {
     /// 连接途径：不填等于直连
     #[serde(default)]
     pub proxy: Option<ProxySpec>,
+    /// 发起连接的标签 id。只用来把认证提问路由回正确的弹窗，不参与连接本身。
+    #[serde(default)]
+    pub client_id: String,
+    /// 要记会话日志时传文件名主干（会话名 + 时间戳）；不传就不记。
+    ///
+    /// 由连接这一侧开文件而不是前端连上后再发命令：提示符与登录 banner 往往就是
+    /// 最早的几个数据包，晚一步就漏了开头。
+    #[serde(default)]
+    pub log_name: Option<String>,
 }
 
 /// 连接途径。三种形态共用一套握手与认证，只是底层字节流的来源不同。
@@ -249,6 +259,8 @@ pub struct ConnectResult {
     pub session_id: String,
     pub banner: String,
     pub fingerprint: String,
+    /// 实际开始记录的日志文件；没开记录或开文件失败时为 `None`
+    pub log_path: Option<String>,
 }
 
 /// PTY 事件循环的输入指令。
@@ -269,6 +281,9 @@ pub struct SshState {
     pub(crate) remotes: Mutex<HashMap<String, RemoteTargets>>,
     /// 资源监控的上次样本：CPU 与网卡是累计量，要靠前后两次做差才能得到占比与速率
     pub(crate) sysmon: Mutex<HashMap<String, Prev>>,
+    /// 待回答的交互式认证提问：票据 id → 等待前端的发送端。
+    /// `None` 表示用户取消，认证立即失败而不是空等。
+    auth_replies: Mutex<HashMap<String, oneshot::Sender<Option<Vec<String>>>>>,
     known_path: PathBuf,
 }
 
@@ -287,6 +302,7 @@ impl Default for SshState {
             forwards: Mutex::new(HashMap::new()),
             remotes: Mutex::new(HashMap::new()),
             sysmon: Mutex::new(HashMap::new()),
+            auth_replies: Mutex::new(HashMap::new()),
             known_path: known_hosts::default_path(),
         }
     }
@@ -422,6 +438,41 @@ impl SshState {
             map.remove(session_id);
         }
     }
+
+    /// 登记一次待回答的认证提问：返回票据与等待端。
+    ///
+    /// 票据由后端生成而不是让前端编：认证是串行发生的，同一张弹窗可能连着
+    /// 问两轮（密码 + 验证码），用后端票据才能保证答案落回正确的那一轮。
+    pub(crate) fn park_auth(
+        &self,
+    ) -> AppResult<(String, oneshot::Receiver<Option<Vec<String>>>)> {
+        let (tx, rx) = oneshot::channel();
+        let id = uuid::Uuid::new_v4().to_string();
+        self.auth_replies
+            .lock()
+            .map_err(|_| AppError::other("认证提问表锁定失败"))?
+            .insert(id.clone(), tx);
+        Ok((id, rx))
+    }
+
+    /// 前端的回答；`None` 是用户取消。票据只能兑一次，重复提交返回错误。
+    pub(crate) fn answer_auth(&self, id: &str, responses: Option<Vec<String>>) -> AppResult<()> {
+        let tx = self
+            .auth_replies
+            .lock()
+            .map_err(|_| AppError::other("认证提问表锁定失败"))?
+            .remove(id)
+            .ok_or_else(|| AppError::other("这次认证提问已经结束"))?;
+        tx.send(responses)
+            .map_err(|_| AppError::other("连接已关闭，回答无处可送"))
+    }
+
+    /// 放弃一次提问（超时、断连）：把票据摘掉，避免留下无主的发送端。
+    pub(crate) fn drop_auth(&self, id: &str) {
+        if let Ok(mut map) = self.auth_replies.lock() {
+            map.remove(id);
+        }
+    }
 }
 
 // ---------------------------------------------------------------- 连接阶段
@@ -544,6 +595,7 @@ where
 async fn open_any(
     state: &SshState,
     opts: &ConnectOpts,
+    sink: &Arc<dyn EventSink>,
     outcome: &Arc<Mutex<Option<KeyOutcome>>>,
     remote: &RemoteTargets,
 ) -> AppResult<client::Handle<ClientHandler>> {
@@ -572,14 +624,14 @@ async fn open_any(
             )
             .await
         }
-        Some(ProxySpec::Jump { .. }) => open_via_jump(state, opts, outcome, remote).await,
+        Some(ProxySpec::Jump { .. }) => open_via_jump(state, opts, sink, outcome, remote).await,
         Some(ProxySpec::Chain { hops }) => {
-            open_via_chain(state, opts, hops, outcome, remote).await
+            open_via_chain(state, opts, hops, sink, outcome, remote).await
         }
     }
 }
 
-/// 一跳的认证参数：沿用目标会话的用 agent 开关，其余取这一跳自己的。
+/// 一跳的认证参数：沿用目标会话的用 agent 开关与标签 id，其余取这一跳自己的。
 fn hop_opts(hop: &HopSpec, target: &ConnectOpts) -> ConnectOpts {
     ConnectOpts {
         host: hop.host.clone(),
@@ -593,6 +645,9 @@ fn hop_opts(hop: &HopSpec, target: &ConnectOpts) -> ConnectOpts {
         rows: target.rows,
         use_agent: target.use_agent,
         proxy: None,
+        client_id: target.client_id.clone(),
+        // 跳板机不记日志：它只是过路，记下来也没有终端可对应
+        log_name: None,
     }
 }
 
@@ -609,6 +664,7 @@ async fn open_via_chain(
     state: &SshState,
     opts: &ConnectOpts,
     hops: &[HopSpec],
+    sink: &Arc<dyn EventSink>,
     outcome: &Arc<Mutex<Option<KeyOutcome>>>,
     remote: &RemoteTargets,
 ) -> AppResult<client::Handle<ClientHandler>> {
@@ -626,7 +682,7 @@ async fn open_via_chain(
         remote,
     )
     .await?;
-    authenticate(&mut handle, &hop_opts(first, opts))
+    authenticate(&mut handle, &hop_opts(first, opts), state, sink)
         .await
         .map_err(|e| AppError::other(format!("第一跳 {} 认证失败：{e}", hop_label(first))))?;
 
@@ -652,7 +708,7 @@ async fn open_via_chain(
             channel.into_stream(),
         )
         .await?;
-        authenticate(&mut next, &hop_opts(hop, opts))
+        authenticate(&mut next, &hop_opts(hop, opts), state, sink)
             .await
             .map_err(|e| AppError::other(format!("第 {} 跳 {} 认证失败：{e}", idx + 1, hop_label(hop))))?;
         handle = next;
@@ -688,6 +744,7 @@ fn hop_label(hop: &HopSpec) -> String {
 async fn open_via_jump(
     state: &SshState,
     opts: &ConnectOpts,
+    sink: &Arc<dyn EventSink>,
     outcome: &Arc<Mutex<Option<KeyOutcome>>>,
     remote: &RemoteTargets,
 ) -> AppResult<client::Handle<ClientHandler>> {
@@ -718,8 +775,10 @@ async fn open_via_jump(
         rows: opts.rows,
         use_agent: opts.use_agent,
         proxy: None,
+        client_id: opts.client_id.clone(),
+        log_name: None,
     };
-    authenticate(&mut jump, &jump_opts)
+    authenticate(&mut jump, &jump_opts, state, sink)
         .await
         .map_err(|e| AppError::other(format!("跳板机 {host}:{port} 认证失败：{e}")))?;
 
@@ -747,10 +806,16 @@ async fn open_via_jump(
     .await
 }
 
-/// 认证阶段：走 agent、私钥，最后回落到密码。
+/// 认证阶段：agent → 私钥 → 密码 → 交互式（OTP / 2FA）。
+///
+/// keyboard-interactive 放在最后：它通常就是「口令 + 一次性验证码」，
+/// 服务器若接受纯密码，前一步就结束了；只有密码被拒、或只过了第一因子时，
+/// 才需要把服务端抛出的问题转给用户。
 async fn authenticate(
     handle: &mut client::Handle<ClientHandler>,
     opts: &ConnectOpts,
+    state: &SshState,
+    sink: &Arc<dyn EventSink>,
 ) -> AppResult<()> {
     if opts.use_agent {
         return authenticate_agent(handle, opts).await;
@@ -762,47 +827,121 @@ async fn authenticate(
         .map(str::trim)
         .filter(|p| !p.is_empty());
 
-    let auth = match key_path {
-        Some(path) => {
-            let passphrase = opts
-                .key_passphrase
-                .as_deref()
-                .filter(|p| !p.is_empty());
-            let key = load_secret_key(path, passphrase)
-                .map_err(|e| AppError::other(format!("读取私钥失败：{e}")))?;
-            // RSA 私钥要挑服务器支持的最强哈希，否则老服务器会直接拒绝
-            let hash = if key.algorithm().is_rsa() {
-                handle
-                    .best_supported_rsa_hash()
-                    .await
-                    .ok()
-                    .flatten()
-                    .flatten()
-                    .or(Some(HashAlg::Sha256))
-            } else {
-                None
-            };
+    if let Some(path) = key_path {
+        let passphrase = opts
+            .key_passphrase
+            .as_deref()
+            .filter(|p| !p.is_empty());
+        let key = load_secret_key(path, passphrase)
+            .map_err(|e| AppError::other(format!("读取私钥失败：{e}")))?;
+        // RSA 私钥要挑服务器支持的最强哈希，否则老服务器会直接拒绝
+        let hash = if key.algorithm().is_rsa() {
             handle
-                .authenticate_publickey(
-                    opts.user.clone(),
-                    PrivateKeyWithHashAlg::new(Arc::new(key), hash),
-                )
+                .best_supported_rsa_hash()
                 .await
-                .map_err(|e| AppError::other(format!("私钥认证失败：{e}")))?
-        }
-        None => handle
-            .authenticate_password(opts.user.clone(), opts.password.clone())
+                .ok()
+                .flatten()
+                .flatten()
+                .or(Some(HashAlg::Sha256))
+        } else {
+            None
+        };
+        let auth = handle
+            .authenticate_publickey(
+                opts.user.clone(),
+                PrivateKeyWithHashAlg::new(Arc::new(key), hash),
+            )
             .await
-            .map_err(|e| AppError::other(format!("认证失败：{e}")))?,
-    };
+            .map_err(|e| AppError::other(format!("私钥认证失败：{e}")))?;
+        if auth.success() {
+            return Ok(());
+        }
+        return Err(AppError::other(
+            "认证失败：服务器拒绝了该私钥（确认公钥已加入 authorized_keys）",
+        ));
+    }
 
+    let auth = handle
+        .authenticate_password(opts.user.clone(), opts.password.clone())
+        .await
+        .map_err(|e| AppError::other(format!("认证失败：{e}")))?;
     if auth.success() {
         return Ok(());
     }
-    Err(AppError::other(match key_path {
-        Some(_) => "认证失败：服务器拒绝了该私钥（确认公钥已加入 authorized_keys）",
-        None => "认证失败：用户名或密码错误",
-    }))
+
+    // 密码被拒不代表没戏：只开 keyboard-interactive 的机器（禁密码 + 强 2FA）
+    // 全靠这一步。失败时把两段原因都带上，用户才知道是该改密码还是该换认证方式。
+    match authenticate_interactive(handle, opts, state, sink).await {
+        Ok(()) => Ok(()),
+        Err(e) => Err(AppError::other(format!("认证失败：{e}"))),
+    }
+}
+
+/// 交互式认证：服务端逐轮抛问题，前端弹窗收答案，直到成功或失败。
+///
+/// 一轮可能有多条问题（例如「密码」+「验证码」），也可能一条都没有 ——
+/// 后者仍要回一个空答案把流程推进下去，不能当成结束。
+async fn authenticate_interactive(
+    handle: &mut client::Handle<ClientHandler>,
+    opts: &ConnectOpts,
+    state: &SshState,
+    sink: &Arc<dyn EventSink>,
+) -> AppResult<()> {
+    let mut reply = handle
+        .authenticate_keyboard_interactive_start(opts.user.clone(), None::<String>)
+        .await
+        .map_err(|e| AppError::other(format!("服务器未提供交互式认证：{e}")))?;
+
+    loop {
+        match reply {
+            client::KeyboardInteractiveAuthResponse::Success => return Ok(()),
+            client::KeyboardInteractiveAuthResponse::Failure { .. } => {
+                return Err(AppError::other(
+                    "用户名或密码错误，交互式认证也被拒绝（确认账号与验证码）",
+                ));
+            }
+            client::KeyboardInteractiveAuthResponse::InfoRequest {
+                name,
+                instructions,
+                prompts,
+            } => {
+                let (request_id, rx) = state.park_auth()?;
+                sink.auth_prompt(AuthPrompt {
+                    request_id: request_id.clone(),
+                    client_id: opts.client_id.clone(),
+                    host: opts.host.clone(),
+                    port: opts.port,
+                    user: opts.user.clone(),
+                    name,
+                    instructions,
+                    prompts: prompts
+                        .iter()
+                        .map(|p| AuthPromptItem {
+                            text: p.prompt.clone(),
+                            echo: p.echo,
+                        })
+                        .collect(),
+                });
+
+                let responses = match timeout(AUTH_PROMPT_TIMEOUT, rx).await {
+                    Err(_) => {
+                        state.drop_auth(&request_id);
+                        return Err(AppError::other(
+                            "等待验证码输入超时，连接已放弃",
+                        ));
+                    }
+                    Ok(Err(_)) => return Err(AppError::other("认证提问已失效，请重新连接")),
+                    Ok(Ok(None)) => return Err(AppError::other("已取消输入验证码")),
+                    Ok(Ok(Some(v))) => v,
+                };
+
+                reply = handle
+                    .authenticate_keyboard_interactive_respond(responses)
+                    .await
+                    .map_err(|e| AppError::other(format!("提交验证码失败：{e}")))?;
+            }
+        }
+    }
 }
 
 /// Windows 上 OpenSSH 的 agent 监听在这个命名管道上。
@@ -946,11 +1085,12 @@ pub(crate) async fn exec_once(
     opts: &ConnectOpts,
     cmd: &str,
     deadline: Duration,
+    sink: &Arc<dyn EventSink>,
 ) -> AppResult<ExecOutput> {
     let outcome: Arc<Mutex<Option<KeyOutcome>>> = Arc::new(Mutex::new(None));
     let remotes: RemoteTargets = Arc::new(Mutex::new(HashMap::new()));
-    let mut handle = open_any(state, opts, &outcome, &remotes).await?;
-    authenticate(&mut handle, opts).await?;
+    let mut handle = open_any(state, opts, sink, &outcome, &remotes).await?;
+    authenticate(&mut handle, opts, state, sink).await?;
 
     let mut channel = handle
         .channel_open_session()
@@ -1008,6 +1148,7 @@ pub(crate) async fn exec_once(
 pub(crate) async fn connect(
     sink: Arc<dyn EventSink>,
     state: &SshState,
+    logs: &SessionLogState,
     opts: ConnectOpts,
 ) -> AppResult<ConnectResult> {
     if opts.host.trim().is_empty() {
@@ -1017,7 +1158,7 @@ pub(crate) async fn connect(
     let outcome: Arc<Mutex<Option<KeyOutcome>>> = Arc::new(Mutex::new(None));
     // `-R` 的端口映射：本次连接独享，网络层建好之前就要交给 handler
     let remotes: RemoteTargets = Arc::new(Mutex::new(HashMap::new()));
-    let mut handle = open_any(state, &opts, &outcome, &remotes).await?;
+    let mut handle = open_any(state, &opts, &sink, &outcome, &remotes).await?;
 
     let fingerprint = outcome
         .lock()
@@ -1026,7 +1167,7 @@ pub(crate) async fn connect(
         .map(|o| o.fingerprint)
         .unwrap_or_default();
 
-    authenticate(&mut handle, &opts).await?;
+    authenticate(&mut handle, &opts, state, &sink).await?;
 
     // 转发通道要在同一条连接上开，句柄交给会话表托管到断开为止
     let handle = Arc::new(RwLock::new(handle));
@@ -1074,6 +1215,13 @@ pub(crate) async fn connect(
     };
     state.set_slot(&id, slot);
 
+    // 日志在启动读循环之前开好：提示符、登录 banner 就是最早的几个数据包，
+    // 等前端拿到会话 id 再回来开就漏了开头。开不出来只影响记录，不影响连接。
+    let log_path = opts
+        .log_name
+        .as_deref()
+        .and_then(|name| sessionlog::start(logs, &id, name).ok());
+
     let sink_for_task = sink.clone();
     let task_id = id.clone();
 
@@ -1117,6 +1265,7 @@ pub(crate) async fn connect(
         session_id: id,
         banner: format!("{}@{}:{}", opts.user, opts.host, opts.port),
         fingerprint,
+        log_path,
     })
 }
 
@@ -1233,10 +1382,35 @@ mod tests {
             cols: 120,
             rows: 32,
             proxy: None,
+            client_id: "tab-1".into(),
+            log_name: None,
         };
         let o = hop_opts(&hop, &target);
         assert!(o.use_agent);
         assert_eq!(o.accept_fingerprint.as_deref(), Some("SHA256:abc"));
         assert_eq!(o.host, "bastion");
+        // 提问要弹回发起连接的那个标签，不能因为经过跳板就找不着人
+        assert_eq!(o.client_id, "tab-1");
+    }
+
+    #[test]
+    fn auth_reply_round_trip() {
+        let state = SshState::default();
+        let (id, rx) = state.park_auth().expect("登记提问");
+        state
+            .answer_auth(&id, Some(vec!["123456".into()]))
+            .expect("送出回答");
+        let got = rx.blocking_recv().expect("等待端仍然有效");
+        assert_eq!(got, Some(vec!["123456".to_string()]));
+        // 票据只用一次：重复提交要报错，而不是悄悄吞掉
+        assert!(state.answer_auth(&id, None).is_err());
+    }
+
+    #[test]
+    fn auth_reply_cancel_is_forwarded() {
+        let state = SshState::default();
+        let (id, rx) = state.park_auth().expect("登记提问");
+        state.answer_auth(&id, None).expect("送出取消");
+        assert_eq!(rx.blocking_recv().ok(), Some(None));
     }
 }

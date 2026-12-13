@@ -20,6 +20,15 @@ export const ptyResize = (id: string, cols: number, rows: number) =>
 export const sshDisconnect = (id: string) =>
   invoke<void>("ssh_disconnect", { id });
 
+/**
+ * 回答交互式认证提问（OTP / 2FA）。
+ *
+ * `responses` 为 `null` 表示用户放弃输入：后端会立刻把这次连接判为认证失败，
+ * 而不是让 `ssh_connect` 一直挂着等一个永远不会来的答案。
+ */
+export const sshAuthReply = (requestId: string, responses: string[] | null) =>
+  invoke<void>("ssh_auth_reply", { requestId, responses });
+
 /** known_hosts 文件路径，设置面板展示用。 */
 export const knownHostsPath = () => invoke<string>("known_hosts_path");
 
