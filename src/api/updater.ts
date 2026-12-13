@@ -1,9 +1,9 @@
 /**
- * 自动更新（骨架）。
+ * 自动更新。
  *
- * 检查地址与签名公钥在 `tauri.conf.json` 的 `plugins.updater` 里；
- * 签名密钥与发布产物（`latest.json`）没配好之前，`check()` 会直接抛错，
- * 设置页会把原始错误显示出来，而不是假装"已是最新"。
+ * 检查地址与签名公钥在 `tauri.conf.json` 的 `plugins.updater` 里：清单来自
+ * GitHub Releases 的 `latest.json`，安装包用内置公钥验签后才安装。
+ * 发布时由 CI 产出 `.sig` 与 `latest.json`（见 README「自动更新」）。
  */
 
 import { check, type Update } from "@tauri-apps/plugin-updater";
