@@ -56,6 +56,9 @@ pub struct SessionMeta {
     /// `false`，用户后来打开的全局默认对它们永远不生效。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_log: Option<bool>,
+    /// 星标：主机库排序第一优先级。老数据没有这个字段，`None` 就是未标。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starred: Option<bool>,
 }
 
 fn default_auth() -> String {
