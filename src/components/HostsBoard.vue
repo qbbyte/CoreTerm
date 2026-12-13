@@ -6,7 +6,7 @@
  * 列表数据就是 store.sessions，与左侧会话树同源，不存在两套。
  */
 
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import {
   Pencil,
   Plus,
@@ -183,7 +183,12 @@ watch(recentSessions, (list) => {
   if (!list.length && filter.value === RECENT_FILTER) filter.value = "*";
 });
 
-// ------------------------------------------------------- 移动（拖拽）
+// ------------------------------------------------------- 移动（指针拖拽）
+//
+// 不用 HTML5 的 dragstart / drop：Windows 上 Tauri 必须开着原生文件拖放
+// （SFTP 从资源管理器拖文件上传靠它），而 WebView2 会连带把页面内的 HTML5
+// 拖拽吞掉，主机就拖不进目录。改成自己跟鼠标走：按下记起点，越过阈值才算
+// 拖拽，松手时用坐标反查投放目标。
 type Drag =
   | { kind: "session"; id: string; label: string }
   | { kind: "group"; path: string };
@@ -191,26 +196,22 @@ type Drag =
 const drag = ref<Drag | null>(null);
 /** 当前悬停的投放目标；`__root__` 表示「全部主机」那一行（拖目录到根级） */
 const hoverPath = ref<string | null>(null);
+/** 跟手的标签：没有原生 drag image，自己画一个 */
+const ghost = ref<{ x: number; y: number; label: string } | null>(null);
+/** 已按下但还没越过阈值 —— 此时仍然是普通点击 */
+let press: { x: number; y: number; payload: Drag } | null = null;
+/**
+ * 上一次拖动的结束时间。
+ *
+ * 不能只用一个布尔标志：拖动没落在任何目录上时也要吞掉这次点击，而 WebView2 的
+ * click 可能比 mouseup 晚一拍，用时间戳判断最稳。250ms 足够覆盖，又不会挡住
+ * 用户紧接着的第二次正常点击。
+ */
+let dragEndedAt = 0;
+const CLICK_AFTER_DRAG_MS = 250;
 
-function startSessionDrag(e: DragEvent, s: SessionMeta) {
-  if (!e.dataTransfer) return;
-  drag.value = { kind: "session", id: s.id, label: s.name };
-  e.dataTransfer.effectAllowed = "move";
-  // 必须写一条数据，否则 WebView2 里 dragstart 不算成立
-  e.dataTransfer.setData("text/plain", s.name);
-}
-
-function startGroupDrag(e: DragEvent, path: string) {
-  if (!path || !e.dataTransfer) return;
-  drag.value = { kind: "group", path };
-  e.dataTransfer.effectAllowed = "move";
-  e.dataTransfer.setData("text/plain", path);
-}
-
-function endDrag() {
-  drag.value = null;
-  hoverPath.value = null;
-}
+/** 位移小于这个值就当点击，避免手抖把「打开」变成「拖动」 */
+const DRAG_THRESHOLD = 4;
 
 /**
  * 这个目录能不能接住当前拖的东西。
@@ -226,39 +227,95 @@ function canDrop(path: string, kind: "session" | "group" | "root"): boolean {
   return d.path !== path && !isInside(path, d.path);
 }
 
-function overNode(e: DragEvent, path: string) {
-  if (!canDrop(path, "group")) return;
+function beginPress(e: MouseEvent, payload: Drag | null) {
+  if (e.button !== 0 || !payload) return;
+  // 按钮与输入框上的按下归它们自己处理
+  if ((e.target as HTMLElement).closest("button, input, a")) return;
+  // 阻止随拖动选中文字；不影响后续 click
   e.preventDefault();
-  if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-  hoverPath.value = path;
+  press = { x: e.clientX, y: e.clientY, payload };
+  window.addEventListener("mousemove", onPressMove);
+  window.addEventListener("mouseup", onPressUp);
 }
 
-function overRoot(e: DragEvent) {
-  if (!canDrop("", "root")) return;
-  e.preventDefault();
-  if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-  hoverPath.value = "__root__";
-}
-
-async function dropOn(path: string) {
-  const d = drag.value;
-  hoverPath.value = null;
-  if (!d || !canDrop(path, "group")) return;
-  if (d.kind === "session") {
-    await regroupSessions(assignPlan([d.id], path));
-  } else {
-    await moveGroup(d.path, path);
+function onPressMove(e: MouseEvent) {
+  if (!press) return;
+  if (!drag.value) {
+    if (
+      Math.abs(e.clientX - press.x) < DRAG_THRESHOLD &&
+      Math.abs(e.clientY - press.y) < DRAG_THRESHOLD
+    ) {
+      return;
+    }
+    drag.value = press.payload;
+    document.body.classList.add("is-dragging");
   }
-  drag.value = null;
+  ghost.value = {
+    x: e.clientX,
+    y: e.clientY,
+    label: press.payload.kind === "session" ? press.payload.label : press.payload.path,
+  };
+  // 浮层不接收指针事件，因此这里拿到的一定是下面的行 / 目录节点
+  const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
+  const node = el?.closest<HTMLElement>("[data-drop]");
+  let next: string | null = null;
+  if (node) {
+    if (node.dataset.drop === "root") {
+      if (canDrop("", "root")) next = "__root__";
+    } else {
+      const path = node.dataset.dropPath ?? "";
+      if (canDrop(path, "group")) next = path;
+    }
+  }
+  hoverPath.value = next;
 }
 
-/** 拖到「全部主机」= 挪到根级（只对目录有意义，主机要归位请拖到「未分组」） */
-async function dropRoot() {
+function onPressUp() {
+  const moved = !!drag.value;
+  const target = hoverPath.value;
   const d = drag.value;
-  hoverPath.value = null;
-  if (!d || d.kind !== "group") return;
-  await moveGroup(d.path, "");
+  cleanupPress();
+  if (!moved || !d) {
+    // 没越过阈值：这是一次普通点击，放行
+    return;
+  }
+  // 只要真的拖过，无论有没有落点都挡掉紧随其后的 click：
+  // 没找到目录时松手也不该顺手打开会话
+  dragEndedAt = performance.now();
+  if (target === null) return;
+  if (d.kind === "session") {
+    if (target !== "__root__") void regroupSessions(assignPlan([d.id], target));
+  } else {
+    void moveGroup(d.path, target === "__root__" ? "" : target);
+  }
+}
+
+/** 拖动刚结束时的点击只用来收尾，不触发任何跳转 */
+function isClickAfterDrag(): boolean {
+  return performance.now() - dragEndedAt < CLICK_AFTER_DRAG_MS;
+}
+
+function cleanupPress() {
+  press = null;
   drag.value = null;
+  hoverPath.value = null;
+  ghost.value = null;
+  document.body.classList.remove("is-dragging");
+  window.removeEventListener("mousemove", onPressMove);
+  window.removeEventListener("mouseup", onPressUp);
+}
+
+onBeforeUnmount(cleanupPress);
+
+/** 行点击：拖动收尾的那一次点击不打开会话 */
+function onRowClick(s: SessionMeta) {
+  if (isClickAfterDrag()) return;
+  openSession(s);
+}
+
+function onNodeClick(path: string) {
+  if (isClickAfterDrag()) return;
+  pick(path);
 }
 
 // ------------------------------------------------------- 改名 / 解散
@@ -530,7 +587,7 @@ async function probeNow(s: SessionMeta) {
     </div>
 
     <div class="bbody" :class="{ 'tree-open': treeOpen }">
-      <aside v-if="treeOpen" class="btree" @dragend="endDrag">
+      <aside v-if="treeOpen" class="btree">
         <div class="thead">
           <span class="tlabel">分组</span>
           <button class="tact" title="新建目录（可用 / 分层）" @click="beginCreate">
@@ -540,10 +597,8 @@ async function probeNow(s: SessionMeta) {
         <div
           class="tnode all"
           :class="{ on: filter === '*', drop: hoverPath === '__root__' }"
+          data-drop="root"
           @click="filter = '*'"
-          @dragover="overRoot"
-          @dragleave="hoverPath = null"
-          @drop.prevent="dropRoot"
         >
           <span class="tname">全部主机</span>
           <span class="tcount tabular">{{ store.sessions.length }}</span>
@@ -586,14 +641,12 @@ async function probeNow(s: SessionMeta) {
           }"
           :style="{ paddingLeft: `${6 + n.depth * 13}px` }"
           :title="n.path || '未分组'"
-          :draggable="!!n.path && renaming !== n.path"
           :tabindex="n.path ? 0 : -1"
-          @click="pick(n.path)"
-          @keydown.enter.self="n.path && pick(n.path)"
-          @dragstart="startGroupDrag($event, n.path)"
-          @dragover="overNode($event, n.path)"
-          @dragleave="hoverPath = null"
-          @drop.prevent="dropOn(n.path)"
+          data-drop="group"
+          :data-drop-path="n.path"
+          @click="onNodeClick(n.path)"
+          @keydown.enter.self="n.path && onNodeClick(n.path)"
+          @mousedown="beginPress($event, n.path && renaming !== n.path ? { kind: 'group', path: n.path } : null)"
         >
           <span
             class="tchev"
@@ -668,12 +721,10 @@ async function probeNow(s: SessionMeta) {
                 :key="s.id"
                 class="brow"
                 :class="{ moving: drag && drag.kind === 'session' && drag.id === s.id }"
-                draggable="true"
                 tabindex="0"
-                @click="openSession(s)"
-                @keydown.enter.self="openSession(s)"
-                @dragstart="startSessionDrag($event, s)"
-                @dragend="endDrag"
+                @click="onRowClick(s)"
+                @keydown.enter.self="onRowClick(s)"
+                @mousedown="beginPress($event, { kind: 'session', id: s.id, label: s.name })"
               >
                 <span
                   class="avatar"
@@ -759,6 +810,15 @@ async function probeNow(s: SessionMeta) {
 
     <!-- 本地终端：不写会话表，选一个 shell 就开标签 -->
     <LocalTermDialog :open="localOpen" @close="localOpen = false" />
+
+    <!-- 指针拖拽的跟手标签；pointer-events 关掉才能反查到下面的投放目标 -->
+    <div
+      v-if="ghost"
+      class="drag-ghost ellipsis"
+      :style="{ left: `${ghost.x + 12}px`, top: `${ghost.y + 8}px` }"
+    >
+      {{ ghost.label }}
+    </div>
   </div>
 </template>
 
@@ -1356,5 +1416,25 @@ async function probeNow(s: SessionMeta) {
   .bbody.tree-open .brow {
     grid-template-columns: 28px minmax(0, 1fr) minmax(110px, 1fr) 82px 78px;
   }
+}
+
+/* 指针拖拽的跟手标签：不能接指针事件，否则 elementFromPoint 查不到投放目标 */
+.drag-ghost {
+  position: fixed;
+  z-index: 60;
+  max-width: 220px;
+  padding: 3px 8px;
+  border: 1px solid var(--c-border-strong);
+  border-radius: 6px;
+  background: var(--c-bg-elevated);
+  font-size: 11px;
+  color: var(--c-text-primary);
+  pointer-events: none;
+}
+
+/* 拖动期间禁止选中文字与文本光标，避免整页泛蓝 */
+:global(body.is-dragging) {
+  user-select: none;
+  cursor: grabbing;
 }
 </style>

@@ -7,6 +7,8 @@
 
 ### 变更
 
+- **修复主机拖不进目录**：Windows 上 Tauri 必须开着原生文件拖放（SFTP 从资源管理器拖文件上传依赖 `dragDropEnabled`），而 WebView2 会连带把页面内的 HTML5 拖拽事件吞掉，导致「把主机拖到左侧目录」在 Windows 上完全没反应（macOS / Linux 正常）。主机行与目录节点的移动改成自绘的指针拖拽：按下记起点、位移超过 4px 才算拖动，跟手显示一个名称标签，松手时用 `elementFromPoint` 反查 `[data-drop]` 目标；目录高亮、禁止拖进自身/子孙、拖目录到「全部主机」回根级的规则与原来一致。拖动结束后 250ms 内的点击一律忽略（用时间戳判断，WebView2 的 click 可能比 mouseup 晚一拍），松手不会顺手把会话打开；原生文件拖放不受影响。
+
 - **主机密钥复用系统 `known_hosts`**：连接时先查应用自己的 `known_hosts`，再查系统 OpenSSH 的 `~/.ssh/known_hosts`（兼容 `HashKnownHosts` 的 `|1|salt|hash` 条目、逗号分隔别名；`@cert-authority` / `@revoked` 标记行跳过）。在终端里 ssh 过的机器，进应用不必再确认一次。系统文件只读不写；用户在「主机密钥已变化」提示里确认新指纹后，新记录写进应用自己的文件并优先命中，不再被系统文件里的旧记录反复阻断（按钮文案相应改成「信任新指纹并重连」）。
 
 - **SSH 密钥管理（设置 → 密钥）**：新增 `ssh_key_list` / `ssh_key_generate` / `ssh_key_inspect` / `ssh_key_deploy` 四个命令。生成 ed25519 密钥到 `<app_dir>/keys`（Unix 上私钥 600），列表只暴露公钥与 `SHA256` 指纹，可查看 / 复制完整公钥；「部署」把公钥写进已连接主机的 `~/.ssh/authorized_keys` —— 一条幂等命令（`grep -qxF` 命中就跳过，目录 700、文件 600），重复部署不会追加第二行，也不改其它公钥。选 `~/.ssh` 里已有的私钥同样能看公钥、能部署。新建会话的「私钥」一行多了生成按钮，生成即回填路径。
