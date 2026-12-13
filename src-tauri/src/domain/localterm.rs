@@ -180,11 +180,16 @@ pub(crate) fn open(
         .as_deref()
         .and_then(|name| sessionlog::start(logs, &id, name).ok());
 
-    // 读循环：阻塞读放在 blocking 线程里，不占 async 执行器
+    // 读循环：阻塞读放在独立线程里，不占 async 执行器。
+    //
+    // 用 `std::thread::spawn` 而不是 `tokio::task::spawn_blocking`：`open` 由同步的
+    // Tauri 命令直接调用，跑在 WebView 的 IPC 回调（主线程）上，那里没有 Tokio
+    // runtime，`spawn_blocking` 会立刻 panic（且 panic 穿过 COM 回调会直接 abort）。
     let read_sink = sink.clone();
     let read_id = id.clone();
     let read_state = state.clone();
-    tokio::task::spawn_blocking(move || {
+    // 句柄不 join：两个循环都靠 pty 关闭自然退出，应用退出时随进程回收
+    let _read_thread = std::thread::spawn(move || {
         let mut buf = [0u8; 8192];
         loop {
             match reader.read(&mut buf) {
@@ -203,7 +208,7 @@ pub(crate) fn open(
     });
 
     // 写循环：键盘输入、尺寸变化、关闭都从这条通道来
-    tokio::task::spawn_blocking(move || {
+    let _write_thread = std::thread::spawn(move || {
         while let Some(cmd) = rx.blocking_recv() {
             match cmd {
                 Cmd::Data(bytes) => {
