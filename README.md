@@ -28,6 +28,8 @@ MobaXterm 功能全但只跑在 Windows 且体积大，Tabby 是 Electron，Fina
 
 ### 主机库
 
+- **快速连接与最近连接**：顶栏输入 `user@host[:port]`（也认 `ssh://` 与 IPv6 方括号）回车即开标签。主机库里已有同一台机器就直接打开；系统凭据库存过这台机器的密码就自动连，否则标签停在密码框，输完回车即可。左栏「最近连接」按成功连接的时间倒序，会话删掉后自动消失。
+- **星标置顶**：主机行悬停点星，标过的机器在所有视图里都排在未标的前面；「最近连接」视图仍严格按时间排，不受星标影响。
 - **多级会话分组**：分组不是一张表，就是会话上的一个 `/` 分隔路径（`生产/华东/Web`）。左侧目录树可折叠、每级带子树计数，点一层就筛出整棵子树；同一分组的图标同色，扫一眼能归堆。旧数据里的单层分组（`生产`）天然就是一层，`sessions.json` 不用迁移，删空一个目录它自己就消失。
 - **拖拽改层级**：主机行拖到目录上就是移进去，目录拖到目录上整棵子树跟着走，拖到「全部主机」回到根级；拖进自己的子孙会被拒绝（不然层级会被搬没）。目录悬停出两个动作：就地改名（子树跟着改）、解散（组内主机退回「未分组」，主机不删）。
 - 搜索同时匹配名称、`user@host`、地址和系统名；目录树可一键收起，窄窗默认收起，把宽度还给地址列。主机列表与 SFTP 共用虚拟滚动，只渲染可视区，几百台也不会卡；搜索框按 `Esc` 直接清空。
@@ -174,7 +176,7 @@ npm run tauri:build   # 打包，产物在 src-tauri/target/release/bundle/
 | `npm run dev` | 仅前端（Vite，端口 1420） |
 | `npm run build` | 前端产物（`dist/`），Tauri 编译期需要它存在 |
 | `npm run typecheck` | `vue-tsc --noEmit` |
-| `npm run test` | `vitest run`（81 条） |
+| `npm run test` | `vitest run`（126 条） |
 | `npm run tauri:dev` / `tauri:build` | 带 Rust 的开发 / 打包 |
 
 ## 快捷键
@@ -212,14 +214,15 @@ src/
   main.ts               挂载入口，按顺序引入设计令牌与全局样式
   App.vue               主网格（56 / 1fr / 280–760，行 40 / 1fr / 24）
   types/index.ts        前后端共享类型（SessionMeta / RemoteEntry / TransferTask / ForwardRule…）
-  api/                  46 个 Tauri 命令的薄封装，命令名与参数名只出现在这里
+  api/                  Tauri 命令与插件的前端薄封装（46 个命令），命令名与参数名只出现在这里
     ssh.ts sftp.ts forward.ts sysmon.ts ports.ts session.ts sessionlog.ts credential.ts
-    local.ts localterm.ts osprobe.ts logtail.ts
+    local.ts localterm.ts osprobe.ts logtail.ts updater.ts
   stores/               状态与行为，全部单向依赖 state.ts
     state.ts            唯一的 reactive 单例
     persist.ts          localStorage 读写（主题 / 字体 / 脚本 / 快捷命令 / 历史 / 事件日志）
     ui.ts               主题、字体、登录脚本、面板开关
     session.ts          会话列表与标签，连接状态按标签镜像到 store.conn；系统信息回写
+    quick.ts            快速连接：已有会话直接开，临时会话按凭据决定自动连还是停在密码框
     sessionlog.ts       自动会话日志：是否记录、文件名、录制中标记
     workspace.ts        标签 / 分屏 / 所在页面的恢复与持久化
     groups.ts           分组目录：空目录持久化、同级手动顺序、目录级移动 / 改名 / 解散
@@ -234,6 +237,7 @@ src/
     format.ts           大小 / 速度 / 时间格式化
   store.ts              兼容层，仅 `export * from "./stores"`
   utils/error.ts        统一错误文案（AppError → 可读消息）
+  utils/quickconnect.ts 快速连接地址解析：user@host[:port]、ssh://、IPv6 方括号与校验
   utils/bytes.ts        base64 → 字节、按编码标签建 TextDecoder
   utils/encoding.ts     终端字符集的候选清单与标签归一（空值 / 非法标签退回 UTF-8）
   utils/transfer.ts     传输进度与状态标签（抽成纯函数，便于脱离组件单测）
@@ -309,7 +313,7 @@ Rust 侧分层的关键约束：`domain/` 里不允许出现 `tauri::`，事件�
 clippy 在 `Cargo.toml` 的 `[lints]` 里开了 pedantic 全档，CI 再加 `-D warnings`，警告直接算失败。
 
 - **Rust 侧 70 项单测**：分段解析、目录遍历、编码探测、SOCKS5 握手、凭据读写、`os-release` 解析与族归纳、日志尾读、本地 pty 起停、会话日志文件名与原始字节落盘等纯逻辑；领域层不出现 `tauri::`，因此能脱离窗口运行。
-- **前端 120 项单测**：大小 / 速度 / 时间格式化、错误文案兜底、base64 解码与非法编码回退、终端字符集标签归一、工作区快照的脏数据校验、传输进度边界（0 字节、传完但对不齐、超量）、品牌色对比度校正、分组树（多级计数、空目录、手动顺序）、事件日志落盘的脏数据与上限。有业务价值的计算尽量留在 `utils/`，组件只做装配。
+- **前端 126 项单测**：大小 / 速度 / 时间格式化、错误文案兜底、base64 解码与非法编码回退、终端字符集标签归一、工作区快照的脏数据校验、传输进度边界（0 字节、传完但对不齐、超量）、品牌色对比度校正、分组树（多级计数、空目录、手动顺序）、快速连接地址解析（端口 / IPv6 / ssh:// / 非法输入）、事件日志落盘的脏数据与上限。有业务价值的计算尽量留在 `utils/`，组件只做装配。
 
 ## 已知限制与路线图
 
@@ -318,6 +322,8 @@ clippy 在 `Cargo.toml` 的 `[lints]` 里开了 pedantic 全档，CI 再加 `-D 
 这些不是 bug，是这一版明确没做的取舍，遇到时不必再花时间排查：
 
 - **资源监控只支持 Linux**，非 Linux 明确显示「不支持」而不填零值。容器内读到的 `/proc/meminfo` 是宿主机视图，暂不做 cgroup 校正。
+- **快速连接的标签是临时的**：没有名字、分组、私钥等完整配置，不写 `sessions.json`，关标签即消失；要长期保留仍走「新建主机」。
+- **自动更新只有骨架**：插件、`plugins.updater` 配置与设置页的检查 / 安装入口已经接通，但签名密钥、`latest.json` 发布产物与 `createUpdaterArtifacts` 还没配，检查更新会直接报错并显示原因。
 - **主机图标靠 `os-release` + 标记文件识别**：两者都没有的极简系统（scratch、纯 busybox）只能按内核名归到通用 Linux 图标；`almalinux` / `openSUSE` / `Gentoo` / `Manjaro` 仍用单色字形 —— 不是漏做，是找不到能直接内联的官方彩色 SVG 原件（get-icon、dashboard-icons 里没有或只有「徽标 + 文字」的组合标，缩到 15px 只剩一团糊）。
 - **端口转发规则不随应用启动而启动** —— 没有连接就没有转发。
 - **`-R` 受服务端 `AllowTcpForwarding` 限制**：很多默认配置只允许 `-L`，报错会明确写出远端拒绝监听，不会假装成功。
@@ -340,7 +346,7 @@ clippy 在 `Cargo.toml` 的 `[lints]` 里开了 pedantic 全档，CI 再加 `-D 
 按「用户感知 ÷ 工作量」排的，前面的优先：
 
 1. **`ssh-agent` 转发到远端**（`ForwardAgent`）—— 跳板机场景才用得上。
-2. **自动更新** —— `tauri-plugin-updater`，与代码签名一起做才有意义。
+2. **把自动更新真正打通** —— 签名密钥、`createUpdaterArtifacts` 与 `latest.json` 发布脚本就位后即可开箱使用（代码侧骨架已完成）。
 3. 面板内拖拽移动文件、X11 转发。
 
 有意不做：内置 SFTP 编辑器、Docker / K8s 面板、集群批量管理、插件系统。定位是轻量的一体化客户端，不是运维平台。
