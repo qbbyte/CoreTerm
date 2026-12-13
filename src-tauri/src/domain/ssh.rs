@@ -14,6 +14,7 @@ use russh::client::Msg;
 use russh::keys::agent::client::{AgentClient, AgentStream};
 use russh::keys::{load_secret_key, HashAlg, PrivateKeyWithHashAlg, PublicKey};
 use russh::ChannelMsg;
+use russh::MethodKind;
 use russh::Signer;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -25,7 +26,7 @@ use crate::config::{
     AUTH_PROMPT_TIMEOUT, CONNECT_TIMEOUT, DEFAULT_PTY_COLS, DEFAULT_PTY_ROWS, KEEPALIVE_INTERVAL,
     KEEPALIVE_MAX_MISSED, MAX_EXEC_BYTES, PTY_COLS_RANGE, PTY_ROWS_RANGE, TERM_TYPE,
 };
-use crate::events::{AuthPrompt, AuthPromptItem, EventSink, PtyData, PtyExit};
+use crate::events::{AuthPrompt, AuthPromptItem, EventSink, Notice, PtyData, PtyExit};
 use crate::error::{AppError, AppResult};
 
 use super::sessionlog::{self, SessionLogState};
@@ -64,6 +65,8 @@ pub struct ClientHandler {
     accept_fingerprint: Option<String>,
     /// 本次连接是否接受服务端开 agent 转发通道（`ForwardAgent`）
     forward_agent: bool,
+    /// 只有最终目标那条握手带 sink：转发失败要能写进事件日志
+    sink: Option<Arc<dyn EventSink>>,
     outcome: Arc<Mutex<Option<KeyOutcome>>>,
     remote: RemoteTargets,
 }
@@ -129,9 +132,22 @@ impl client::Handler for ClientHandler {
         if !self.forward_agent {
             return Ok(());
         }
+        let sink = self.sink.clone();
         tokio::spawn(async move {
-            let Ok(mut agent) = agent_stream().await else {
-                return;
+            let mut agent = match agent_stream().await {
+                Ok(a) => a,
+                Err(e) => {
+                    // 连接本身已经成功，这里只是转发没生效：记一条警告，
+                    // 用户在远端用 agent 认证失败时至少能查到原因。
+                    if let Some(s) = sink {
+                        s.notice(Notice {
+                            level: "warn".to_string(),
+                            scope: "ForwardAgent".to_string(),
+                            text: format!("agent 转发未生效：{e}"),
+                        });
+                    }
+                    return;
+                }
             };
             let mut stream = channel.into_stream();
             let _ = tokio::io::copy_bidirectional(&mut stream, &mut agent).await;
@@ -524,6 +540,8 @@ fn client_config() -> Arc<client::Config> {
 struct Handshake {
     accept_fingerprint: Option<String>,
     forward_agent: bool,
+    /// 最终目标带 sink（转发失败写事件日志）；中途跳板机不带
+    sink: Option<Arc<dyn EventSink>>,
 }
 
 /// 每台主机一份 TOFU 校验器：指纹按 `host:port` 读 `known_hosts`。
@@ -542,6 +560,7 @@ fn handler_for(
         system_path: known_hosts::system_path(),
         accept_fingerprint: hs.accept_fingerprint.clone(),
         forward_agent: hs.forward_agent,
+        sink: hs.sink.clone(),
         outcome: outcome.clone(),
         remote: remote.clone(),
     }
@@ -644,6 +663,7 @@ async fn open_any(
     let hs = Handshake {
         accept_fingerprint: opts.accept_fingerprint.clone(),
         forward_agent: opts.forward_agent,
+        sink: Some(sink.clone()),
     };
     match opts.proxy.as_ref() {
         None | Some(ProxySpec::Direct) => {
@@ -717,6 +737,7 @@ async fn open_via_chain(
     let hop_hs = Handshake {
         accept_fingerprint: opts.accept_fingerprint.clone(),
         forward_agent: false,
+        sink: None,
     };
     let mut handle =
         open_direct(state, &first.host, first.port, &hop_hs, outcome, remote).await?;
@@ -765,6 +786,7 @@ async fn open_via_chain(
     let target_hs = Handshake {
         accept_fingerprint: opts.accept_fingerprint.clone(),
         forward_agent: opts.forward_agent,
+        sink: Some(sink.clone()),
     };
     open_via_stream(
         state,
@@ -806,6 +828,7 @@ async fn open_via_jump(
     let jump_hs = Handshake {
         accept_fingerprint: opts.accept_fingerprint.clone(),
         forward_agent: false,
+        sink: None,
     };
     let mut jump = open_direct(state, host, *port, &jump_hs, outcome, remote).await?;
     let jump_opts = ConnectOpts {
@@ -843,6 +866,7 @@ async fn open_via_jump(
     let target_hs = Handshake {
         accept_fingerprint: opts.accept_fingerprint.clone(),
         forward_agent: opts.forward_agent,
+        sink: Some(sink.clone()),
     };
     open_via_stream(
         state,
@@ -868,7 +892,7 @@ async fn authenticate(
     sink: &Arc<dyn EventSink>,
 ) -> AppResult<()> {
     if opts.use_agent {
-        return authenticate_agent(handle, opts).await;
+        return authenticate_agent(handle, opts, state, sink).await;
     }
 
     let key_path = opts
@@ -906,6 +930,16 @@ async fn authenticate(
         if auth.success() {
             return Ok(());
         }
+        // 私钥只是过了第一因子（`AuthenticationMethods publickey,password`）：
+        // 服务端把剩下的方法放在 `remaining_methods` 里，必须换方法把流程走完；
+        // 重复提交同一把私钥只会被拒。
+        if let client::AuthResult::Failure {
+            remaining_methods,
+            partial_success: true,
+        } = auth
+        {
+            return finish_second_factor(handle, opts, state, sink, &remaining_methods).await;
+        }
         return Err(AppError::other(
             "认证失败：服务器拒绝了该私钥（确认公钥已加入 authorized_keys）",
         ));
@@ -925,6 +959,57 @@ async fn authenticate(
         Ok(()) => Ok(()),
         Err(e) => Err(AppError::other(format!("认证失败：{e}"))),
     }
+}
+
+/// 完成公钥之后的第二因子（两步认证）。
+///
+/// 服务器要求 `publickey,password` 时，公钥验过后返回 `partial_success`，
+/// 下一步可用方法列在 `remaining_methods` 里。优先直接提交密码（与 OpenSSH
+/// 的语义一致），没有再走 keyboard-interactive（OTP / 二次口令）。
+/// 两者都不允许时给出能指导操作的错误，而不是笼统的「认证失败」。
+async fn finish_second_factor(
+    handle: &mut client::Handle<ClientHandler>,
+    opts: &ConnectOpts,
+    state: &SshState,
+    sink: &Arc<dyn EventSink>,
+    remaining: &[MethodKind],
+) -> AppResult<()> {
+    let wants_password = remaining.contains(&MethodKind::Password);
+    let wants_interactive = remaining.contains(&MethodKind::KeyboardInteractive);
+
+    // 只剩 publickey：说明第一因子就被拒了，不是两步认证
+    if !wants_password && !wants_interactive {
+        return Err(AppError::other(
+            "认证失败：服务器拒绝了该私钥（确认公钥已加入 authorized_keys）",
+        ));
+    }
+
+    if wants_password {
+        if opts.password.is_empty() && !wants_interactive {
+            return Err(AppError::other(
+                "服务器要求两步认证：私钥已通过，还需要密码。请在连接栏的密码框填入后重试",
+            ));
+        }
+        if !opts.password.is_empty() {
+            let auth = handle
+                .authenticate_password(opts.user.clone(), opts.password.clone())
+                .await
+                .map_err(|e| AppError::other(format!("两步认证的密码提交失败：{e}")))?;
+            if auth.success() {
+                return Ok(());
+            }
+        }
+    }
+
+    if wants_interactive {
+        return authenticate_interactive(handle, opts, state, sink)
+            .await
+            .map_err(|e| AppError::other(format!("两步认证未完成：{e}")));
+    }
+
+    Err(AppError::other(
+        "两步认证未完成：私钥已通过，但密码被拒绝（确认登录密码）",
+    ))
 }
 
 /// 交互式认证：服务端逐轮抛问题，前端弹窗收答案，直到成功或失败。
@@ -1028,6 +1113,8 @@ async fn agent_stream() -> AppResult<Box<dyn AgentStream + Send + Unpin>> {
 async fn authenticate_agent(
     handle: &mut client::Handle<ClientHandler>,
     opts: &ConnectOpts,
+    state: &SshState,
+    sink: &Arc<dyn EventSink>,
 ) -> AppResult<()> {
     #[cfg(unix)]
     {
@@ -1040,7 +1127,7 @@ async fn authenticate_agent(
             .request_identities()
             .await
             .map_err(|e| AppError::other(format!("读取 ssh-agent 身份失败：{e}")))?;
-        try_agent_keys(handle, &opts.user, keys, &mut agent).await
+        try_agent_keys(handle, opts, state, sink, keys, &mut agent).await
     }
     #[cfg(windows)]
     {
@@ -1055,13 +1142,15 @@ async fn authenticate_agent(
             .request_identities()
             .await
             .map_err(|e| AppError::other(format!("读取 ssh-agent 身份失败：{e}")))?;
-        try_agent_keys(handle, &opts.user, keys, &mut agent).await
+        try_agent_keys(handle, opts, state, sink, keys, &mut agent).await
     }
 }
 
 async fn try_agent_keys<S: Signer>(
     handle: &mut client::Handle<ClientHandler>,
-    user: &str,
+    opts: &ConnectOpts,
+    state: &SshState,
+    sink: &Arc<dyn EventSink>,
     keys: Vec<PublicKey>,
     agent: &mut S,
 ) -> AppResult<()> {
@@ -1072,11 +1161,19 @@ async fn try_agent_keys<S: Signer>(
     for key in keys {
         // 某把身份的签名算法不被服务端接受时换下一把，而不是整体失败
         if let Ok(res) = handle
-            .authenticate_publickey_with(user.to_string(), key, None, agent)
+            .authenticate_publickey_with(opts.user.clone(), key, None, agent)
             .await
         {
             if res.success() {
                 return Ok(());
+            }
+            // 这一步只是过了第一因子：换同一把身份重试没意义，直接做第二因子
+            if let client::AuthResult::Failure {
+                remaining_methods,
+                partial_success: true,
+            } = res
+            {
+                return finish_second_factor(handle, opts, state, sink, &remaining_methods).await;
             }
         }
     }

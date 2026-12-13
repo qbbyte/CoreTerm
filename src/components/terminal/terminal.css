@@ -136,6 +136,10 @@
 .pane .f-pass {
   flex: 0 1 96px;
 }
+/* 两步认证的第二因子：密钥 / agent 认证下才会出现，留空表示单因子 */
+.pane .f-mfa {
+  flex: 0 1 118px;
+}
 /* agent 认证没有输入框，用一个只读提示占住同样的位置 */
 .pane .f-agent {
   flex: 1 1 130px;

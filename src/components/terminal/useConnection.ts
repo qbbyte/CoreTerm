@@ -20,6 +20,7 @@ import {
   clearTabSession,
   consumeAutoConnect,
   loadCredential,
+  loadKeyPassphrase,
   logNameFor,
   oneLineScript,
   openBookmarkedForwards,
@@ -29,6 +30,7 @@ import {
   resetSftp,
   resetSysmon,
   saveCredential,
+  saveKeyPassphrase,
   setTabSession,
   setTabStatus,
   startForward,
@@ -83,6 +85,8 @@ export function useConnection(opts: {
   /** 会话配的终端字符集（WHATWG 标签）；返回空串按 UTF-8 处理 */
   encoding: () => string;
   remember: Ref<boolean>;
+  /** 是否记住私钥口令（系统凭据库，按密钥路径存） */
+  rememberPass: Ref<boolean>;
   term: Ref<Terminal | null>;
   fit: Ref<FitAddon | null>;
   sessionId: Ref<string>;
@@ -198,27 +202,42 @@ export function useConnection(opts: {
     if (!base || base.kind === "direct") return base ?? null;
     if (base.kind === "socks5") return base;
     if (base.kind === "chain") {
-      // 每一跳各按自己的 host/port/user 取一次密码，取不到就交后端报认证失败
+      // 每一跳各按自己的 host/port/user 取一次密码，按密钥路径取一次口令；
+      // 取不到就交后端报认证失败
       const hops = await Promise.all(
         base.hops.map(async (h) => {
-          if (h.password || h.keyPath) return h;
-          const saved = await loadCredential({
-            host: h.host,
-            port: h.port,
-            user: h.user,
-          }).catch(() => null);
-          return saved ? { ...h, password: saved } : h;
+          const next = { ...h };
+          if (!next.password && !next.keyPath) {
+            const saved = await loadCredential({
+              host: h.host,
+              port: h.port,
+              user: h.user,
+            }).catch(() => "");
+            if (saved) next.password = saved;
+          }
+          if (next.keyPath && !next.keyPassphrase) {
+            const pass = await loadKeyPassphrase(next.keyPath).catch(() => "");
+            if (pass) next.keyPassphrase = pass;
+          }
+          return next;
         })
       );
       return { kind: "chain", hops };
     }
-    if (base.password || base.keyPath) return base;
-    const saved = await loadCredential({
-      host: base.host,
-      port: base.port,
-      user: base.user,
-    });
-    return saved ? { ...base, password: saved } : base;
+    const jump = { ...base };
+    if (!jump.password && !jump.keyPath) {
+      const saved = await loadCredential({
+        host: jump.host,
+        port: jump.port,
+        user: jump.user,
+      });
+      if (saved) jump.password = saved;
+    }
+    if (jump.keyPath && !jump.keyPassphrase) {
+      const pass = await loadKeyPassphrase(jump.keyPath).catch(() => "");
+      if (pass) jump.keyPassphrase = pass;
+    }
+    return jump;
   }
 
   /** 连接前按容器算出真实行列：后端按这个尺寸建 PTY，vim / htop 首屏不会闪 */
@@ -282,16 +301,21 @@ export function useConnection(opts: {
     }
     // 手动发起的新连接要清掉上一次"主动断开"的标记，否则新会话断线不会自动重连
     if (!connOpts?.auto) manualClose = false;
-    // 自动重连时若内存里没有密码，再从凭据库取一次，避免"记住了密码却重连失败"
+    // 自动重连时若内存里没有密码，再从凭据库取一次，避免"记住了密码却重连失败"；
+    // 密钥 / agent 认证同样适用 —— 多因子服务器的第二因子就是这条密码
     if (
       connOpts?.auto &&
-      opts.authType.value === "password" &&
       !form.password &&
       opts.remember.value &&
       opts.meta.value
     ) {
       const saved = await loadCredential(opts.meta.value).catch(() => null);
       if (saved) form.password = saved;
+    }
+    // 私钥认证：内存里没有口令时先查凭据库 —— 重启后自动恢复工作区也能连上
+    if (opts.authType.value === "key" && !form.passphrase && form.keyPath.trim()) {
+      form.passphrase = await loadKeyPassphrase(form.keyPath.trim()).catch(() => "");
+      if (form.passphrase) opts.rememberPass.value = true;
     }
     busy.value = true;
     if (!connOpts?.auto) opts.errMsg.value = "";
@@ -308,7 +332,9 @@ export function useConnection(opts: {
         host: form.host,
         port: Number(form.port) || 22,
         user: form.user,
-        password: opts.authType.value === "password" ? form.password : "",
+        // 密钥 / agent 认证也会带上：服务器要求 publickey+password 两步时，
+        // 这个值就是第二因子；单因子服务器会直接忽略
+        password: form.password,
         keyPath: opts.authType.value === "key" ? form.keyPath : null,
         keyPassphrase: opts.authType.value === "key" ? form.passphrase || null : null,
         useAgent,
@@ -332,8 +358,9 @@ export function useConnection(opts: {
       manualClose = false;
       clearRetryTimer();
 
-      // 勾了"记住密码"才写凭据库，且只写成功连上的密码（私钥认证不需要）
-      if (opts.remember.value && opts.authType.value === "password" && form.password) {
+      // 勾了"记住密码"才写凭据库，且只写成功连上的密码；
+      // 密钥 / agent 认证下这条密码是两步认证的第二因子，同样值得记住
+      if (opts.remember.value && form.password) {
         saveCredential(
           {
             host: form.host,
@@ -342,6 +369,15 @@ export function useConnection(opts: {
           },
           form.password
         ).catch(() => {});
+      }
+      // 私钥口令同理：只有认证成功才写，免得把错口令存进去
+      if (
+        opts.rememberPass.value &&
+        opts.authType.value === "key" &&
+        form.passphrase &&
+        form.keyPath.trim()
+      ) {
+        saveKeyPassphrase(form.keyPath.trim(), form.passphrase).catch(() => {});
       }
 
       await initSessionEvents();

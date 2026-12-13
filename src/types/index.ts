@@ -184,6 +184,14 @@ export interface ConnectOptions {
   logName?: string | null;
 }
 
+/** `app:notice` 事件：后端推来的一条应用级提示，前端直接写进事件日志 */
+export interface AppNotice {
+  level: "info" | "warn" | "error";
+  /** 事件日志里的分类名，如 `ForwardAgent` */
+  scope: string;
+  text: string;
+}
+
 /** `auth:prompt` 事件里的一条问题 */
 export interface AuthPromptItem {
   text: string;

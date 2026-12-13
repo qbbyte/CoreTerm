@@ -2,6 +2,7 @@
 
 use tauri::State;
 
+use crate::domain::creds::{self, CredResult};
 use crate::domain::ssh::SshState;
 use crate::domain::sshkeys::{self, SshKeyInfo};
 use crate::error::AppResult;
@@ -24,6 +25,18 @@ pub fn ssh_key_inspect(path: String) -> AppResult<SshKeyInfo> {
     sshkeys::inspect(&path)
 }
 
+/// 删除应用密钥目录里的一把密钥，返回剩余列表。
+#[tauri::command]
+pub fn ssh_key_delete(name: String) -> AppResult<Vec<SshKeyInfo>> {
+    sshkeys::delete(&name)
+}
+
+/// 重命名应用密钥目录里的一把密钥，返回剩余列表。
+#[tauri::command]
+pub fn ssh_key_rename(from: String, to: String) -> AppResult<Vec<SshKeyInfo>> {
+    sshkeys::rename(&from, &to)
+}
+
 /// 把公钥部署到某条已连接会话的远端 `authorized_keys`。
 #[tauri::command]
 pub async fn ssh_key_deploy(
@@ -32,4 +45,22 @@ pub async fn ssh_key_deploy(
     key_path: String,
 ) -> AppResult<String> {
     sshkeys::deploy(state.inner(), &session_id, &key_path).await
+}
+
+/// 记住私钥口令（按私钥文件路径存进系统凭据库）。
+#[tauri::command]
+pub fn key_pass_save(key_path: String, passphrase: String) -> AppResult<()> {
+    creds::save_passphrase(&key_path, &passphrase)
+}
+
+/// 读取私钥口令；没存过时 `found = false`。
+#[tauri::command]
+pub fn key_pass_get(key_path: String) -> CredResult {
+    creds::get_passphrase(&key_path)
+}
+
+/// 忘掉私钥口令。
+#[tauri::command]
+pub fn key_pass_delete(key_path: String) -> AppResult<()> {
+    creds::delete_passphrase(&key_path)
 }

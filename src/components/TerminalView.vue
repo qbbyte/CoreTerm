@@ -21,11 +21,14 @@ import {
   type SessionMeta,
   broadcastTargets,
   deleteCredential,
+  deleteKeyPassphrase,
   explain,
   findSessionMeta,
   insertToTerminal,
   loadCredential,
+  loadKeyPassphrase,
   saveCredential,
+  saveKeyPassphrase,
   store,
   upsertSession,
 } from "../store";
@@ -87,6 +90,8 @@ const form = ref<ConnectForm>({
 });
 /** 是否记住本次密码（写入系统凭据库） */
 const remember = ref(false);
+/** 是否记住私钥口令（同样进凭据库，但按私钥路径存） */
+const rememberPass = ref(false);
 
 const meta = computed<SessionMeta | undefined>(() => {
   const id = props.metaId ?? props.tabId;
@@ -118,6 +123,7 @@ const { busy, pendingKey, mismatch, connect, disconnect, trustAndConnect, forget
     meta,
     encoding: () => encoding.value,
     remember,
+    rememberPass,
     term,
     fit,
     sessionId,
@@ -202,13 +208,27 @@ watch(
     form.value.host = m?.host ?? "";
     form.value.user = m?.user ?? "";
     form.value.port = m?.port ?? 22;
+    const prevKey = form.value.keyPath;
     form.value.keyPath = m?.keyPath ?? "";
     remember.value = !!m?.savePassword;
-    // 已托管的密码直接回填，省得每次手输
+    // 换了密钥就丢掉旧口令，后面按新路径重新取
+    if (form.value.keyPath !== prevKey) {
+      form.value.passphrase = "";
+      rememberPass.value = false;
+    }
+    // 已托管的密码直接回填，省得每次手输；密钥 / agent 认证下这是两步认证的第二因子
     form.value.password = "";
-    if (m?.savePassword && (m?.authType ?? "password") !== "key") {
+    if (m?.savePassword) {
       const saved = await loadCredential(m);
       if (saved && !sessionId.value) form.value.password = saved;
+    }
+    // 私钥口令按密钥路径托管：同一把密钥换个会话也能自动回填
+    if ((m?.authType ?? "password") === "key" && m?.keyPath && !form.value.passphrase) {
+      const saved = await loadKeyPassphrase(m.keyPath);
+      if (saved && !sessionId.value) {
+        form.value.passphrase = saved;
+        rememberPass.value = true;
+      }
     }
   },
   { immediate: true }
@@ -229,6 +249,28 @@ async function toggleRemember() {
     await upsertSession({ ...m, savePassword: next });
   } catch (e) {
     errMsg.value = errText(e, "保存失败");
+  }
+}
+
+/** 点钥匙：切换"记住私钥口令"，条目按私钥路径存，不写会话配置 */
+async function toggleRememberPass() {
+  const keyPath = form.value.keyPath.trim();
+  if (!keyPath) {
+    errMsg.value = "先选择私钥文件，才能保存口令";
+    return;
+  }
+  const next = !rememberPass.value;
+  rememberPass.value = next;
+  try {
+    if (next) {
+      if (form.value.passphrase) await saveKeyPassphrase(keyPath, form.value.passphrase);
+      // 口令还是空的（无口令密钥）：不该显示"已记住"
+      if (!form.value.passphrase) rememberPass.value = false;
+    } else {
+      await deleteKeyPassphrase(keyPath);
+    }
+  } catch (e) {
+    errMsg.value = errText(e, "保存私钥口令失败");
   }
 }
 
@@ -425,11 +467,13 @@ watch(
       :form="form"
       :auth-type="authType"
       :remember="remember"
+      :remember-pass="rememberPass"
       :busy="busy"
       :hidden="!!sessionId"
       :local-shell="meta?.kind === 'local' ? (meta.name ?? '') : ''"
       @connect="connect()"
       @toggle-remember="toggleRemember"
+      @toggle-remember-pass="toggleRememberPass"
     />
 
     <div v-if="errMsg" class="err-bar">

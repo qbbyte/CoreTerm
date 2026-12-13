@@ -11,6 +11,8 @@ withDefaults(
     form: ConnectForm;
     authType: "password" | "key" | "agent";
     remember: boolean;
+    /** 是否记住了私钥口令（按私钥路径存系统凭据库） */
+    rememberPass: boolean;
     busy: boolean;
     hidden: boolean;
     /** 本地终端：非空时只显示 shell 名与启动按钮，不出主机 / 密码输入框 */
@@ -19,7 +21,7 @@ withDefaults(
   { localShell: "" }
 );
 
-const emit = defineEmits<{ connect: []; toggleRemember: [] }>();
+const emit = defineEmits<{ connect: []; toggleRemember: []; toggleRememberPass: [] }>();
 </script>
 
 <template>
@@ -68,8 +70,38 @@ const emit = defineEmits<{ connect: []; toggleRemember: [] }>();
         placeholder="私钥口令（可空）"
         @keyup.enter="emit('connect')"
       />
+      <button
+        class="key-btn"
+        :class="{ 'key-on': rememberPass }"
+        :title="
+          rememberPass
+            ? '已记住口令（存入系统凭据库），点击取消'
+            : '记住口令（存入系统凭据库，按私钥路径保存）'
+        "
+        @click="emit('toggleRememberPass')"
+      >
+        <KeyRound :size="13" :stroke-width="1.5" />
+      </button>
+      <!-- 两步认证（publickey + password）的第二因子；纯密钥登录留空即可 -->
+      <input
+        v-model="form.password"
+        type="password"
+        class="f f-mfa"
+        placeholder="密码（两步验证时填）"
+        @keyup.enter="emit('connect')"
+      />
     </template>
-    <span v-else class="f f-agent">使用系统 ssh-agent</span>
+    <template v-else>
+      <span class="f f-agent">使用系统 ssh-agent</span>
+      <!-- 同样是两步认证的第二因子：agent 过第一因子后服务器仍可能要密码 -->
+      <input
+        v-model="form.password"
+        type="password"
+        class="f f-mfa"
+        placeholder="密码（两步验证时填）"
+        @keyup.enter="emit('connect')"
+      />
+    </template>
     <button class="btn-primary btn-tiny" :disabled="busy" @click="emit('connect')">
       {{ busy ? "连接中…" : "连接" }}
     </button>
