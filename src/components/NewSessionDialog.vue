@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { ref, watch, computed } from "vue";
-import { X, FolderOpen, ChevronRight, Plus, KeyRound } from "lucide-vue-next";
+import { X, FolderOpen, ChevronRight, Plus, KeyRound, Check, Copy } from "lucide-vue-next";
 import { open } from "@tauri-apps/plugin-dialog";
-import { sshKeyGenerate } from "../api/key";
+import { sshKeyGenerate, sshKeyInspect } from "../api/key";
+import type { SshKeyInfo } from "../types";
 import {
   store,
   focusActiveTerminal,
+  loadKeyPassphrase,
   saveCredential,
+  saveKeyPassphrase,
   upsertSession,
   type ProxyConfig,
   type SessionMeta,
@@ -24,11 +27,23 @@ interface HopDraft {
   user: string;
   password: string;
   keyPath: string;
+  /** 加密私钥的口令：按私钥路径托管，勾选才写入凭据库 */
+  passphrase: string;
   savePassword: boolean;
+  savePassphrase: boolean;
 }
 
 function blankHop(): HopDraft {
-  return { host: "", port: 22, user: "root", password: "", keyPath: "", savePassword: false };
+  return {
+    host: "",
+    port: 22,
+    user: "root",
+    password: "",
+    keyPath: "",
+    passphrase: "",
+    savePassword: false,
+    savePassphrase: false,
+  };
 }
 
 const form = ref({
@@ -108,6 +123,44 @@ async function generateKey() {
   }
 }
 
+/** 选中私钥后直接显示指纹，省得用户为了复制公钥再跑一趟设置页 */
+const keyInfo = ref<SshKeyInfo | null>(null);
+const keyCopied = ref(false);
+let keyProbe: number | null = null;
+
+watch(
+  () => [form.value.authType, form.value.keyPath] as const,
+  ([auth, path]) => {
+    if (keyProbe !== null) window.clearTimeout(keyProbe);
+    keyCopied.value = false;
+    if (auth !== "key" || !path.trim()) {
+      keyInfo.value = null;
+      return;
+    }
+    // 路径是一边输入一边变化的：压一下延迟，别每敲一个字符就读一次文件
+    keyProbe = window.setTimeout(async () => {
+      try {
+        keyInfo.value = await sshKeyInspect(path.trim());
+      } catch {
+        // 路径没输完或不是密钥文件：这里不打扰，连接时后端会给准确错误
+        keyInfo.value = null;
+      }
+    }, 450);
+  },
+  { immediate: true }
+);
+
+async function copyPublicKey() {
+  if (!keyInfo.value) return;
+  try {
+    await navigator.clipboard.writeText(keyInfo.value.publicKey);
+    keyCopied.value = true;
+    setTimeout(() => (keyCopied.value = false), 1200);
+  } catch {
+    keyCopied.value = false;
+  }
+}
+
 /** 存盘用的 proxy：不含密码，密码走系统凭据库；一跳写成 jump，多跳写 chain */function buildProxy(): ProxyConfig | null {
   const kind = form.value.proxyKind;
   if (kind === "direct") return null;
@@ -124,6 +177,8 @@ async function generateKey() {
       port: Number(h.port) || 22,
       user: h.user.trim() || "root",
       keyPath: h.keyPath.trim() || undefined,
+      // 口令随连接下发；sessions.json 里会被后端清掉，只靠凭据库托管
+      keyPassphrase: h.passphrase.trim() || undefined,
       savePassword: h.savePassword,
     }))
     .filter((h) => h.host);
@@ -135,7 +190,7 @@ const isEdit = computed(() => !!store.ui.editing);
 
 watch(
   () => store.ui.newSessionOpen,
-  (open) => {
+  async (open) => {
     if (!open) return;
     err.value = "";
     const e = store.ui.editing;
@@ -170,7 +225,9 @@ watch(
             user: h.user,
             password: "",
             keyPath: h.keyPath ?? "",
+            passphrase: "",
             savePassword: !!h.savePassword,
+            savePassphrase: false,
           }))
         : proxy?.kind === "jump"
           ? [
@@ -180,7 +237,9 @@ watch(
                 user: proxy.user,
                 password: "",
                 keyPath: proxy.keyPath ?? "",
+                passphrase: "",
                 savePassword: !!proxy.savePassword,
+                savePassphrase: false,
               },
             ]
           : [blankHop()];
@@ -203,6 +262,15 @@ watch(
       hops,
     };
     proxyOpen.value = !!proxy && proxy.kind !== "direct";
+    // 口令按私钥路径托管：编辑时按路径回填，用户不用每次重敲
+    for (const h of form.value.hops) {
+      if (!h.keyPath.trim()) continue;
+      const saved = await loadKeyPassphrase(h.keyPath.trim());
+      if (saved) {
+        h.passphrase = saved;
+        h.savePassphrase = true;
+      }
+    }
   }
 );
 
@@ -239,7 +307,7 @@ async function submit() {
     host: form.value.host,
     port: Number(form.value.port) || 22,
     user: form.value.user,
-    savePassword: form.value.authType === "password" && form.value.savePassword,
+    savePassword: form.value.authType !== "agent" && form.value.savePassword,
     authType: form.value.authType,
     keyPath: form.value.authType === "key" ? form.value.keyPath.trim() : "",
     autoLog: form.value.autoLog,
@@ -256,6 +324,13 @@ async function submit() {
         { host: h.host.trim(), port: Number(h.port) || 22, user: h.user.trim() || "root" },
         h.password
       ).catch(() => {});
+    }
+    // 私钥口令按密钥路径托管；不勾「记住」的只随这次连接下发
+    for (const h of form.value.hops) {
+      if (form.value.proxyKind !== "jump" || !h.savePassphrase || !h.passphrase) continue;
+      const keyPath = h.keyPath.trim();
+      if (!keyPath) continue;
+      await saveKeyPassphrase(keyPath, h.passphrase).catch(() => {});
     }
   } catch (e) {
     err.value = errText(e, "保存失败");
@@ -442,9 +517,23 @@ async function submit() {
                     </button>
                   </div>
                 </label>
-                <label class="check">
+                <label v-if="h.keyPath.trim()" class="field">
+                  <span class="label">私钥口令（加密私钥才需要）</span>
+                  <input
+                    v-model="h.passphrase"
+                    class="input"
+                    type="password"
+                    placeholder="可留空"
+                    spellcheck="false"
+                  />
+                </label>
+                <label v-if="!h.keyPath.trim()" class="check">
                   <input v-model="h.savePassword" type="checkbox" />
                   <span>记住这一跳的密码（存入系统凭据库）</span>
+                </label>
+                <label v-else class="check">
+                  <input v-model="h.savePassphrase" type="checkbox" />
+                  <span>记住这一跳的私钥口令（按私钥路径存入系统凭据库）</span>
                 </label>
               </div>
               <button class="hop-add" @click="addHop">
@@ -511,9 +600,18 @@ async function submit() {
           </div>
         </label>
 
-        <label v-if="form.authType === 'password'" class="check">
+        <div v-if="form.authType === 'key' && keyInfo" class="key-preview">
+          <span class="fp mono ellipsis" :title="keyInfo.privatePath">{{ keyInfo.fingerprint }}</span>
+          <button class="mini" @click="copyPublicKey">
+            <component :is="keyCopied ? Check : Copy" :size="11" :stroke-width="1.5" />
+            {{ keyCopied ? "已复制" : "复制公钥" }}
+          </button>
+        </div>
+
+        <label v-if="form.authType !== 'agent'" class="check">
           <input v-model="form.savePassword" type="checkbox" />
-          <span>记住密码（存入系统凭据库，连接成功后写入）</span>
+          <span v-if="form.authType === 'password'">记住密码（存入系统凭据库，连接成功后写入）</span>
+          <span v-else>记住登录密码（两步认证的第二因子，连接成功后写入系统凭据库）</span>
         </label>
 
         <label class="check">
@@ -533,8 +631,10 @@ async function submit() {
             sessions.json。
           </template>
           <template v-else-if="form.authType === 'key'">
-            私钥口令（如果有）在连接时输入，不落盘。钥匙按钮会生成一把 ed25519 到应用
-            密钥目录；公钥可在「设置 → 密钥」里查看、复制并部署到远端。
+            私钥口令（如果有）在连接时输入，勾选钥匙按钮可交给系统凭据库托管。钥匙按钮会
+            生成一把 ed25519 到应用密钥目录；公钥可在上方直接复制，或到「设置 → 密钥」里
+            查看并部署到远端。服务器若要求「公钥 + 密码」两步认证，连接栏里另有密码框
+            填第二因子。
           </template>
           <template v-else>
             私钥和口令都由 agent 保管，应用里不留任何私钥副本。
@@ -706,6 +806,42 @@ async function submit() {
 .key-row {
   display: flex;
   gap: 6px;
+}
+
+/* 私钥指纹预览：一行小字，不占整块版面 */
+.key-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: -2px;
+  padding: 0 2px;
+}
+.key-preview .fp {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 10.5px;
+  color: var(--c-text-tertiary);
+}
+.key-preview .mini {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--c-border-subtle);
+  border-radius: 5px;
+  font-size: 10.5px;
+  color: var(--c-text-secondary);
+  transition:
+    border-color var(--dur-fast),
+    color var(--dur-fast),
+    background var(--dur-fast);
+}
+.key-preview .mini:hover {
+  border-color: var(--c-accent);
+  color: var(--c-accent);
+  background: var(--c-accent-soft);
 }
 
 /* 连接途径：默认收起，展开后与其它字段同宽 */

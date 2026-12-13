@@ -18,6 +18,84 @@ use crate::error::{AppError, AppResult};
 /// 部署公钥的超时：几条 shell 内建命令，正常几十毫秒。
 const DEPLOY_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// 探测远端 shell 的超时：只 echo 两行，正常瞬间返回。
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// 远端默认 shell。Windows OpenSSH 默认跑 cmd，管理员配置过的可能是 PowerShell，
+/// 三者的 `authorized_keys` 路径与幂等判断完全不同，必须先问清楚再下发。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum RemoteShell {
+    Posix,
+    Cmd,
+    PowerShell,
+}
+
+/// 探测命令：两种变量展开语法各 echo 一次，谁生效就知道是谁。
+///
+/// - cmd：`%COMSPEC%` 展开成 `...\cmd.exe`，第二行原样输出 `$env:COMSPEC`
+/// - PowerShell：第一行原样输出 `%COMSPEC%`，第二行展开成 `...\cmd.exe`
+/// - POSIX sh：两行都不展开（`$env` 为空时退化成 `:COMSPEC`）
+const SHELL_PROBE_CMD: &str = "echo %COMSPEC%\necho $env:COMSPEC";
+
+/// 解析探测输出。第一条输出行带 `.exe` 是 cmd，后续行才带的是 PowerShell，
+/// 都没有就按 POSIX 处理（与旧行为一致，不会把普通 Linux 主机判错）。
+fn detect_shell(probe: &str) -> RemoteShell {
+    let lower = probe.to_lowercase();
+    let mut lines = lower.lines();
+    if lines.next().unwrap_or("").contains(".exe") {
+        return RemoteShell::Cmd;
+    }
+    if lines.any(|l| l.contains(".exe")) {
+        return RemoteShell::PowerShell;
+    }
+    RemoteShell::Posix
+}
+
+/// 生成部署命令。三种 shell 各自实现同一语义：建目录 → 建文件 → 已存在则跳过。
+fn deploy_command(shell: RemoteShell, line: &str) -> String {
+    match shell {
+        RemoteShell::Posix => format!(
+            "umask 077; \
+             mkdir -p \"$HOME/.ssh\" && chmod 700 \"$HOME/.ssh\" && \
+             touch \"$HOME/.ssh/authorized_keys\" && chmod 600 \"$HOME/.ssh/authorized_keys\" && \
+             {{ grep -qxF '{line}' \"$HOME/.ssh/authorized_keys\" 2>/dev/null || \
+             printf '%s\\n' '{line}' >> \"$HOME/.ssh/authorized_keys\"; }} && \
+             echo CORETERM_KEY_OK"
+        ),
+        // cmd 不支持 && 组合重定向，逐行下发；findstr /x 做整行精确匹配
+        RemoteShell::Cmd => format!(
+            "if not exist \"%USERPROFILE%\\.ssh\" mkdir \"%USERPROFILE%\\.ssh\"\r\n\
+             findstr /x /c:\"{line}\" \"%USERPROFILE%\\.ssh\\authorized_keys\" >nul 2>nul || \
+             echo {line}>>\"%USERPROFILE%\\.ssh\\authorized_keys\"\r\n\
+             echo CORETERM_KEY_OK"
+        ),
+        RemoteShell::PowerShell => format!(
+            "$d = Join-Path $env:USERPROFILE '.ssh'; \
+             New-Item -ItemType Directory -Force -Path $d | Out-Null; \
+             $f = Join-Path $d 'authorized_keys'; \
+             if (-not (Test-Path $f)) {{ New-Item -ItemType File -Force -Path $f | Out-Null }}; \
+             $l = '{line}'; \
+             if (-not (Select-String -Path $f -Pattern $l -SimpleMatch -Quiet)) {{ \
+             Add-Content -Path $f -Value $l }}; \
+             Write-Output CORETERM_KEY_OK"
+        ),
+    }
+}
+
+/// 公钥行的字符白名单：三种 shell 的引号与元字符规则不同，统一只放行
+/// 算法名与 base64 里可能出现的字符，避免任何拼接注入。
+fn safe_key_line(alg: &str, body: &str) -> AppResult<String> {
+    let line = format!("{alg} {body}");
+    let ok = line
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '+' | '/' | '=' | '@' | ' '));
+    if ok {
+        Ok(line)
+    } else {
+        Err("公钥里有非法字符（只允许算法名与 base64），已中止部署".into())
+    }
+}
+
 /// 一把密钥在界面上的样子。只带公钥，私钥内容永远不出后端。
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -121,6 +199,52 @@ pub fn inspect(path: &str) -> AppResult<SshKeyInfo> {
     inspect_path(Path::new(path))
 }
 
+/// 删除应用密钥目录里的一把密钥（连同同名 `.pub`），返回剩余列表。
+///
+/// 只动托管目录：名字走白名单，外部路径既不能点名也拼不出来。
+pub fn delete(name: &str) -> AppResult<Vec<SshKeyInfo>> {
+    let name = sanitize_name(name)?;
+    let dir = key_dir();
+    let private_path = dir.join(&name);
+    if !private_path.is_file() {
+        return Err(format!("密钥 {name} 不存在").into());
+    }
+    fs::remove_file(&private_path).map_err(|e| format!("删除私钥失败：{e}"))?;
+    // 公钥可能被用户手动删过，不存在不算失败
+    let public_path = dir.join(format!("{name}.pub"));
+    if public_path.is_file() {
+        let _ = fs::remove_file(&public_path);
+    }
+    list()
+}
+
+/// 重命名应用密钥目录里的一把密钥（连同同名 `.pub`）。
+///
+/// 只改文件名、不搬目录：会话里存的是绝对路径，改名后需要用户自己重选路径。
+pub fn rename(from: &str, to: &str) -> AppResult<Vec<SshKeyInfo>> {
+    let from = sanitize_name(from)?;
+    let to = sanitize_name(to)?;
+    if from == to {
+        return list();
+    }
+    let dir = key_dir();
+    let src = dir.join(&from);
+    if !src.is_file() {
+        return Err(format!("密钥 {from} 不存在").into());
+    }
+    let dst = dir.join(&to);
+    if dst.exists() {
+        return Err(format!("{to} 已存在，换一个名字").into());
+    }
+    fs::rename(&src, &dst).map_err(|e| format!("重命名私钥失败：{e}"))?;
+    let src_pub = dir.join(format!("{from}.pub"));
+    if src_pub.is_file() {
+        // 公钥改名失败不致命：读取时会退回去解析私钥
+        let _ = fs::rename(&src_pub, dir.join(format!("{to}.pub")));
+    }
+    list()
+}
+
 fn inspect_path(path: &Path) -> AppResult<SshKeyInfo> {
     let is_pub = path
         .extension()
@@ -184,7 +308,11 @@ fn write_private(path: &Path, text: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// 把公钥追加到远端 `~/.ssh/authorized_keys`（已存在则跳过，权限按 700/600 收紧）。
+/// 把公钥追加到远端 `~/.ssh/authorized_keys`（已存在则跳过）。
+///
+/// 先探测远端默认 shell：Linux / macOS 用 POSIX 写法（目录 700、文件 600），
+/// Windows OpenSSH 默认 cmd、配置过的可能是 PowerShell，二者路径是
+/// `%USERPROFILE%\.ssh\authorized_keys`。探测失败时退回 POSIX 写法，保持旧行为。
 pub async fn deploy(state: &SshState, session_id: &str, key_path: &str) -> AppResult<String> {
     let info = inspect(key_path)?;
     let mut parts = info.public_key.split_whitespace();
@@ -194,26 +322,25 @@ pub async fn deploy(state: &SshState, session_id: &str, key_path: &str) -> AppRe
         return Err("公钥格式不正确，无法部署".into());
     }
     // 只比较算法与 base64：注释不同不该被当成另一把密钥重复追加
-    let line = format!("{alg} {body}");
-    if line.contains('\'') || line.contains('\n') {
-        return Err("公钥里有非法字符，已中止部署".into());
-    }
+    let line = safe_key_line(alg, body)?;
 
-    let cmd = format!(
-        "umask 077; \
-         mkdir -p \"$HOME/.ssh\" && chmod 700 \"$HOME/.ssh\" && \
-         touch \"$HOME/.ssh/authorized_keys\" && chmod 600 \"$HOME/.ssh/authorized_keys\" && \
-         {{ grep -qxF '{line}' \"$HOME/.ssh/authorized_keys\" 2>/dev/null || \
-         printf '%s\\n' '{line}' >> \"$HOME/.ssh/authorized_keys\"; }} && \
-         echo CORETERM_KEY_OK"
-    );
+    let probe = ssh::exec_collect(state, session_id, SHELL_PROBE_CMD, PROBE_TIMEOUT)
+        .await
+        .unwrap_or_default();
+    let shell = detect_shell(&probe);
+    let cmd = deploy_command(shell, &line);
     let out = ssh::exec_collect(state, session_id, &cmd, DEPLOY_TIMEOUT).await?;
     if out.contains("CORETERM_KEY_OK") {
-        Ok("已写入远端 ~/.ssh/authorized_keys（重复部署不会重复追加）".to_string())
+        let path = if shell == RemoteShell::Posix {
+            "~/.ssh/authorized_keys"
+        } else {
+            r"%USERPROFILE%\.ssh\authorized_keys"
+        };
+        Ok(format!("已写入远端 {path}（重复部署不会重复追加）"))
     } else {
         let detail = out.trim();
         Err(AppError::other(if detail.is_empty() {
-            "远端没有返回结果，确认当前用户对 ~/.ssh 有写权限".to_string()
+            "远端没有返回结果，确认当前用户对 .ssh 目录有写权限".to_string()
         } else {
             format!("远端写入失败：{detail}")
         }))
@@ -244,5 +371,50 @@ mod tests {
         let private = key.to_openssh(LineEnding::LF).expect("导出私钥");
         assert!(parse_public(&private).is_ok(), "未加密私钥也要能取到公钥");
         assert!(parse_public("nonsense").is_err(), "乱写的内容应报错");
+    }
+
+    #[test]
+    fn detects_remote_shell_from_probe_output() {
+        // cmd：%COMSPEC% 在第一行展开，第二行原样输出
+        assert_eq!(
+            detect_shell("C:\\Windows\\system32\\cmd.exe\r\n$env:COMSPEC\r\n"),
+            RemoteShell::Cmd
+        );
+        // PowerShell：第一行原样，第二行才展开
+        assert_eq!(
+            detect_shell("%COMSPEC%\r\nC:\\Windows\\system32\\cmd.exe\r\n"),
+            RemoteShell::PowerShell
+        );
+        // POSIX：两行都不展开
+        assert_eq!(detect_shell("%COMSPEC%\r\n:COMSPEC\r\n"), RemoteShell::Posix);
+        // 探测失败（空输出）按 POSIX 处理，保持旧行为
+        assert_eq!(detect_shell(""), RemoteShell::Posix);
+    }
+
+    #[test]
+    fn deploy_command_targets_each_shell() {
+        let line = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample";
+        let posix = deploy_command(RemoteShell::Posix, line);
+        assert!(posix.contains("$HOME/.ssh/authorized_keys"));
+        assert!(posix.contains("grep -qxF"));
+
+        let cmd = deploy_command(RemoteShell::Cmd, line);
+        assert!(cmd.contains(r"%USERPROFILE%\.ssh\authorized_keys"));
+        assert!(cmd.contains("findstr /x"));
+        assert!(cmd.contains("mkdir"));
+
+        let ps = deploy_command(RemoteShell::PowerShell, line);
+        assert!(ps.contains("Join-Path $env:USERPROFILE '.ssh'"));
+        assert!(ps.contains("Select-String"));
+        assert!(ps.contains("CORETERM_KEY_OK"));
+    }
+
+    #[test]
+    fn key_line_rejects_shell_metacharacters() {
+        assert!(safe_key_line("ssh-ed25519", "AAAA+/=").is_ok());
+        // 证书算法名带 @ 也要放行
+        assert!(safe_key_line("ssh-ed25519-cert-v01@openssh.com", "AAAA").is_ok());
+        assert!(safe_key_line("ssh-ed25519", "AAA'&&rm -rf /").is_err());
+        assert!(safe_key_line("ssh-ed25519", "AAA\";del x").is_err());
     }
 }
