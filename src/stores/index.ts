@@ -7,6 +7,8 @@
  *   persist.ts    localStorage 读写
  *   ui.ts         主题 / 字体 / 登录脚本
  *   session.ts    会话列表与标签
+ *   sessionlog.ts 自动会话日志
+ *   workspace.ts  标签 / 分屏 / 所在页面的恢复与持久化
  *   sftp.ts       远端目录与上传下载
  *   forward.ts    端口转发（-L / -D）
  *   transfer.ts   传输队列事件
@@ -19,6 +21,8 @@ export type { TabConn, TabMeta } from "./state";
 
 export * from "./ui";
 export * from "./session";
+export * from "./sessionlog";
+export * from "./workspace";
 export * from "./groups";
 export * from "./sftp";
 export * from "./forward";

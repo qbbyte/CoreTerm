@@ -7,6 +7,7 @@
 import { ptyInput } from "../api/ssh";
 import type { Snippet, TermFont, TermTheme, UiTheme } from "../types";
 import {
+  writeAutoLog,
   writeAutoSuggest,
   writeLoginClear,
   writeLoginScript,
@@ -127,6 +128,17 @@ export function setOsIconBrand(on: boolean) {
 export function setAutoSuggest(on: boolean) {
   store.ui.autoSuggest = on;
   writeAutoSuggest(on);
+}
+
+/**
+ * 新会话默认是否自动记录终端输出。
+ *
+ * 只影响「没表过态」的会话：已经有 `autoLog` 的会话仍按自己的设置走，
+ * 否则改一次默认值会把用户逐台配好的选择全冲掉。
+ */
+export function setAutoLogDefault(on: boolean) {
+  store.ui.autoLogDefault = on;
+  writeAutoLog(on);
 }
 
 /**

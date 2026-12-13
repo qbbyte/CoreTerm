@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref } from "vue";
+import type { UnlistenFn } from "@tauri-apps/api/event";
+import { listen } from "@tauri-apps/api/event";
 import TitleBar from "./components/TitleBar.vue";
 import ActivityBar from "./components/ActivityBar.vue";
 import TerminalPane from "./components/TerminalPane.vue";
@@ -10,10 +12,14 @@ import SshConfigImportDialog from "./components/SshConfigImportDialog.vue";
 import SessionBundleDialog from "./components/SessionBundleDialog.vue";
 import SettingsDialog from "./components/SettingsDialog.vue";
 import ForwardDialog from "./components/sftp/ForwardDialog.vue";
-import { store, loadSessions, initTransferEvents, initLogTailEvents, closeTab, cycleTab, focusHostSearch, jumpTab } from "./store";
+import AuthPromptDialog from "./components/AuthPromptDialog.vue";
+import { store, loadSessions, restoreWorkspace, setupWorkspacePersist, initTransferEvents, initLogTailEvents, closeTab, cycleTab, focusHostSearch, jumpTab } from "./store";
+import type { AuthPrompt } from "./types";
 import { applyLayout, readLayout, useResizer } from "./composables/useResizer";
 
 const toolHandle = ref<HTMLElement | null>(null);
+/** 认证提问的监听句柄：退出时解绑 */
+let unlistenAuth: UnlistenFn | null = null;
 
 /* 上限都给终端留 620：拖到终端放不下一行命令就没意义了 */
 const { dragging: toolDragging } = useResizer(toolHandle, {
@@ -69,8 +75,13 @@ function onKeydown(e: KeyboardEvent) {
   }
 }
 
-onMounted(() => {
-  loadSessions();
+onMounted(async () => {
+  // 工作区恢复必须排在 loadSessions 之后：SSH 标签按会话 id 找回配置，
+  // 会话还没读到时所有标签都会被判成「已删除」。
+  await loadSessions();
+  restoreWorkspace();
+  // 恢复完再挂持久化，否则恢复前那一瞬的空标签会把上次的记录冲掉
+  setupWorkspacePersist();
   initTransferEvents();
   initLogTailEvents();
   // 1280 以下默认收起工具面板：三列会挤到终端放不下一行命令。
@@ -81,9 +92,18 @@ onMounted(() => {
     tool: "--w-tool",
   });
   window.addEventListener("keydown", onKeydown);
+  // 认证提问由后端主动推送：不管从终端、分屏还是批量执行发起，都走同一个弹窗
+  void listen<AuthPrompt>("auth:prompt", (e) => {
+    store.authPrompt = e.payload;
+  }).then((fn) => {
+    unlistenAuth = fn;
+  });
 });
 
-onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKeydown);
+  unlistenAuth?.();
+});
 </script>
 
 <template>
@@ -119,5 +139,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
     <SettingsDialog />
     <!-- 转发页签里点「浮到独立窗口」：面板太窄时把规则表单放大来看 -->
     <ForwardDialog v-if="store.forwardOpen" />
+    <!-- OTP / 2FA：服务端主动要的输入，层级压在其余弹窗之上 -->
+    <AuthPromptDialog />
   </div>
 </template>

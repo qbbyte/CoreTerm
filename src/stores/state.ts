@@ -8,6 +8,7 @@
 
 import { reactive } from "vue";
 import type {
+  AuthPrompt,
   BatchResult,
   ConnStatus,
   FilePreviewState,
@@ -24,6 +25,7 @@ import type {
   UiTheme,
 } from "../types";
 import {
+  readAutoLog,
   readAutoSuggest,
   readEmptyGroups,
   readForwardBookmarks,
@@ -55,6 +57,13 @@ export interface TabConn {
 export const store = reactive({
   /** 全部来自本地 sessions.json，无内置数据 */
   sessions: [] as SessionMeta[],
+  /**
+   * 本地终端会话：只活在这次运行里。
+   *
+   * 不进 `sessions.json` —— 它没有地址、没有密码，存下来换台机器也没意义；
+   * 单独放一份是为了让标签、分屏、终端外壳仍能按「会话」取到名字与 shell。
+   */
+  localSessions: [] as SessionMeta[],
   sessionsLoaded: false,
   /** 没有任何主机的空目录路径（分组本身仍从会话现算，这里只补空目录） */
   emptyGroups: readEmptyGroups() as string[],
@@ -81,10 +90,25 @@ export const store = reactive({
     status: "offline" as ConnStatus,
     sessionId: "",
     latency: null as number | null,
-    encoding: "UTF-8",
     term: "xterm-256color",
     banner: "",
   },
+
+  /**
+   * 正在记录的会话日志：会话 id → 日志文件绝对路径。
+   *
+   * 只用来给界面提示「这条会话在录制」，权威状态在 Rust 侧的日志表里 ——
+   * 文件开在那边，前端这个映射丢了也不影响落盘。
+   */
+  logs: {} as Record<string, string>,
+
+  /**
+   * 服务端抛出的交互式认证提问（OTP / 2FA）。
+   *
+   * 挂在全局而不是某个标签上：提问是后端主动推的事件，同一时刻只可能有一轮
+   * 在等回答（认证是串行的），而发起方可能是终端、分屏或批量执行。
+   */
+  authPrompt: null as AuthPrompt | null,
 
   /** SFTP：只在连接成功后可用，状态全部来自 Rust 侧真实结果 */
   sftp: {
@@ -207,8 +231,17 @@ export const store = reactive({
     loginScriptClear: readLoginClear(),
     /** 命令联想：按历史补出灰色提示，→ 键接受 */
     autoSuggest: readAutoSuggest(),
+    /**
+     * 待自动连接的标签 id（工作区恢复时写入）。
+     *
+     * 放全局而不是塞进会话配置：它只对「这次启动恢复出来的标签」生效，
+     * 标签自己挂载时取用一次就消费掉，重新挂载不会反复连。
+     */
+    autoConnect: [] as string[],
     /** 主机列表系统图标是否用品牌色（Ubuntu 橙 / Debian 红…） */
     osIconBrand: readOsBrand(),
+    /** 新会话是否默认自动记录终端输出；单个会话可在新建 / 编辑时覆盖 */
+    autoLogDefault: readAutoLog(),
     /** 待插入到活动终端的文本（由 SFTP 右键等触发，TerminalView 消费后清空） */
     termInsert: "",
     /** 递增即有一次新的插入请求，避免同一段文本被重复消费 */

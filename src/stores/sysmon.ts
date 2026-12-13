@@ -72,6 +72,11 @@ async function loop() {
 /** 开始轮询：立即采一次，之后每 2 秒一次。 */
 export function startSampling() {
   stopSampling();
+  // 本地终端没有远端 /proc：面板照常能打开，但不该发采样请求
+  if (store.localSessions.some((s) => s.id === store.activeTab)) {
+    clearSysStats();
+    return;
+  }
   active = true;
   void loop();
 }

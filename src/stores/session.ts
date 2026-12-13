@@ -8,7 +8,8 @@
 import { sessionDelete, sessionList, sessionUpsert } from "../api/session";
 import { osProbe } from "../api/osprobe";
 import { sshDisconnect } from "../api/ssh";
-import type { ConnStatus, SessionMeta } from "../types";
+import type { ConnStatus, LocalShellOption, SessionMeta } from "../types";
+import { normalizeEncoding } from "../utils/encoding";
 import { deleteCredential } from "./credential";
 import { pushLog } from "./eventlog";
 import { resetSftp, syncSftp } from "./sftp";
@@ -134,6 +135,64 @@ export function openSession(s: SessionMeta) {
   store.ui.workView = "terminal";
   syncActiveConn();
   syncSftp();
+}
+
+/**
+ * 新建一个本地终端会话并打开标签。
+ *
+ * 不落盘：没有地址、没有凭据，重启后留一个指向不存在的会话反而更迷惑。
+ * 标签与终端外壳照着 `SessionMeta` 的形状走，所以这里造一份"内存会话"。
+ *
+ * `restore` 是工作区恢复用的：沿用上次的 id 与名字，分屏方向、「当前标签」
+ * 这些按 id 记的东西才接得回原来那一套。
+ */
+export function createLocalSession(
+  shell: LocalShellOption,
+  restore?: { id?: string; name?: string }
+): SessionMeta {
+  const meta: SessionMeta = {
+    id: restore?.id ?? crypto.randomUUID(),
+    name: restore?.name || shell.label,
+    group: "",
+    host: "",
+    port: 0,
+    user: "",
+    kind: "local",
+    localShell: shell.id,
+  };
+  store.localSessions.push(meta);
+  openSession(meta);
+  return meta;
+}
+
+/** 某个标签对应的本地会话；不是本地标签时返回 undefined */
+export function localMetaOf(id: string): SessionMeta | undefined {
+  return store.localSessions.find((s) => s.id === id);
+}
+
+/**
+ * 切换某个会话的终端字符集。
+ *
+ * SSH 会话写回 `sessions.json` —— 连老系统时改一次，下次不用再改；
+ * 本地会话只活在内存里，就地改。已经建立的连接不需要重连：
+ * 解码在前端做，换解码器即生效。
+ */
+export async function setSessionEncoding(id: string, encoding: string) {
+  const enc = normalizeEncoding(encoding);
+  const local = store.localSessions.find((s) => s.id === id);
+  if (local) {
+    local.encoding = enc;
+    return;
+  }
+  const meta = store.sessions.find((s) => s.id === id);
+  if (!meta || meta.encoding === enc) return;
+  try {
+    store.sessions = await sessionUpsert({ ...meta, encoding: enc });
+  } catch (e) {
+    // 落盘失败不影响本次解码（内存里已经改了），但要让用户知道下次连还会是旧编码
+    const why = e instanceof Error ? e.message : String(e);
+    pushLog("warn", "终端", `保存终端编码失败：${why}`);
+  }
 }
 
 /** 把活动标签的连接状态镜像到 store.conn，并同步文件面板 */
@@ -262,6 +321,8 @@ export function closeTab(id: string) {
   const sid = store.conns[id]?.sessionId;
   if (sid) sshDisconnect(sid).catch(() => {});
   delete store.conns[id];
+  // 本地终端的"会话"只活在内存里，标签关了就没有意义了
+  store.localSessions = store.localSessions.filter((s) => s.id !== id);
 
   const wasActive = store.activeTab === id;
   store.tabs.splice(i, 1);

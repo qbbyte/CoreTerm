@@ -42,6 +42,32 @@ export interface SessionMeta {
   osDistro?: string;
   /** 远端系统的完整名称，例如 `Ubuntu 24.04.1 LTS` */
   osName?: string;
+  /** 会话类型：ssh（默认）| local（本机 shell，没有远端地址） */
+  kind?: "ssh" | "local";
+  /** 本地终端的 shell 标识：`pwsh` / `powershell` / `cmd` / `wsl:Ubuntu` / `/bin/zsh` */
+  localShell?: string;
+  /**
+   * 终端字符集（WHATWG 标签）：`utf-8`（默认）/ `gbk` / `big5` …
+   *
+   * 按会话存而不是全局：连老系统时同一份字节要按 GBK / Big5 解，
+   * 而别的机器仍是 UTF-8，只能一条会话一个值。
+   */
+  encoding?: string;
+  /**
+   * 连上后是否自动把终端输出记到文件。
+   *
+   * 不填表示跟随设置里的默认值 —— 不能落成 `false`，否则用户后来打开的
+   * 全局默认对老会话永远不生效。
+   */
+  autoLog?: boolean;
+}
+
+/** 本机可选 shell（`local_shells` 的返回项） */
+export interface LocalShellOption {
+  id: string;
+  label: string;
+  /** 是不是 WSL 发行版 */
+  wsl: boolean;
 }
 
 /**
@@ -141,6 +167,37 @@ export interface ConnectOptions {
   rows?: number;
   /** 连接途径；不传等于直连 */
   proxy?: ProxyConfig | null;
+  /** 发起连接的标签 id：认证提问要弹回这个标签，不参与连接本身 */
+  clientId?: string;
+  /**
+   * 要记会话日志时传文件名主干（会话名 + 时间戳）；不传就不记录。
+   *
+   * 由后端在建立 PTY 时就把文件开好 —— 提示符与登录 banner 是最早的几个数据包，
+   * 等连上之后再补一条命令会漏掉开头。
+   */
+  logName?: string | null;
+}
+
+/** `auth:prompt` 事件里的一条问题 */
+export interface AuthPromptItem {
+  text: string;
+  /** 为假时按密码框渲染（验证码也不该明文回显） */
+  echo: boolean;
+}
+
+/** `auth:prompt` 事件：服务端要求输入一次性口令 / 二次验证 */
+export interface AuthPrompt {
+  /** 回答时原样带回的票据 */
+  requestId: string;
+  /** 发起连接的标签 id；批量执行等无标签场景为空串 */
+  clientId: string;
+  host: string;
+  port: number;
+  user: string;
+  /** 服务端给的提示名，通常是 "password" / "Verification code" */
+  name: string;
+  instructions: string;
+  prompts: AuthPromptItem[];
 }
 
 /** `ssh_connect` 的返回值，Rust 侧未做 rename，字段是 snake_case。 */
@@ -148,6 +205,8 @@ export interface ConnectResult {
   session_id: string;
   banner: string;
   fingerprint: string;
+  /** 实际开始记录的日志文件；没开记录或开文件失败时为 null */
+  log_path?: string | null;
 }
 
 export interface RemoteEntry {

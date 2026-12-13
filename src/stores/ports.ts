@@ -16,7 +16,9 @@ let lastId = "";
 
 /** 拉一次。没有会话就清空，避免显示上一台机器的端口。 */
 export async function refreshPorts() {
-  const id = store.conn.sessionId;
+  // 本地终端没有远端可扫：按"没有会话"处理，复用下面的清空逻辑
+  const local = store.localSessions.some((s) => s.id === store.activeTab);
+  const id = local ? "" : store.conn.sessionId;
 
   if (id !== lastId) {
     lastId = id;

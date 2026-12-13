@@ -45,7 +45,9 @@ export function resetSftp(status: "idle" | "error" = "idle", error = "") {
 
 /** 连接建立后调用：确认通道可用并把远端主目录读出来 */
 export async function syncSftp() {
-  const id = store.conn.sessionId;
+  // 本地终端没有远端文件系统：当作没有会话，把面板清空即可
+  const local = store.localSessions.some((s) => s.id === store.activeTab);
+  const id = local ? "" : store.conn.sessionId;
   if (!id) {
     resetSftp();
     return;

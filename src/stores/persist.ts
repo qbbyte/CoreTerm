@@ -14,6 +14,7 @@ const KEY_SCRIPT = "coreterm.loginScript";
 const KEY_CLEAR = "coreterm.loginScriptClear";
 const KEY_SUGGEST = "coreterm.autoSuggest";
 const KEY_OS_BRAND = "coreterm.osIconBrand";
+const KEY_AUTO_LOG = "coreterm.autoLog";
 
 /**
  * 旧版「冒号风格」模板（`\u@\h:` + 绿色）已下线：命中这条特征就当作空脚本，
@@ -158,6 +159,26 @@ export function writeOsBrand(on: boolean) {
   }
 }
 
+/**
+ * 新会话是否默认自动记录终端输出。
+ * 默认关：日志会一直写盘，不该在用户没同意的情况下悄悄产生文件。
+ */
+export function readAutoLog(): boolean {
+  try {
+    return localStorage.getItem(KEY_AUTO_LOG) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeAutoLog(on: boolean) {
+  try {
+    localStorage.setItem(KEY_AUTO_LOG, on ? "1" : "0");
+  } catch {
+    // 忽略
+  }
+}
+
 // ---------------------------------------------------------------- 分组
 
 const KEY_EMPTY_GROUPS = "coreterm.emptyGroups";
@@ -273,6 +294,81 @@ export function writeLogs(list: PersistedLog[]) {
     localStorage.setItem(KEY_LOGS, JSON.stringify(list.slice(-LOG_LIMIT)));
   } catch {
     // 配额满或被禁用：日志是旁路信息，写不进去不该影响主流程
+  }
+}
+
+// ---------------------------------------------------------------- 工作区
+
+const KEY_WORKSPACE = "coreterm.workspace";
+
+/** 被恢复的一个标签：SSH 按会话 id 找回配置，本地终端连 shell 一起记下来 */
+export interface WorkspaceTab {
+  id: string;
+  kind: "ssh" | "local";
+  /** 本地终端的 shell 标识（`pwsh` / `wsl:Ubuntu` …） */
+  shell?: string;
+  /** 本地终端的显示名：内存会话重启后没人给它起名了 */
+  name?: string;
+}
+
+/** 上次退出时的工作区。标签内容（输出、滚动位置）不在这里，只存布局。 */
+export interface WorkspaceState {
+  tabs: WorkspaceTab[];
+  activeTab: string;
+  splits: Record<string, "row" | "col">;
+  workView: "terminal" | "hosts" | "batch";
+}
+
+/**
+ * 读工作区。localStorage 用户可改，逐项校验：
+ * 一条脏数据不该让应用启动时打不开任何标签。
+ */
+export function readWorkspace(): WorkspaceState | null {
+  try {
+    const raw = localStorage.getItem(KEY_WORKSPACE);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const w = parsed as Partial<WorkspaceState>;
+    const tabs = Array.isArray(w.tabs)
+      ? w.tabs.flatMap((item): WorkspaceTab[] => {
+          if (typeof item !== "object" || item === null) return [];
+          const t = item as Partial<WorkspaceTab>;
+          if (typeof t.id !== "string" || !t.id) return [];
+          if (t.kind !== "ssh" && t.kind !== "local") return [];
+          return [
+            {
+              id: t.id,
+              kind: t.kind,
+              shell: typeof t.shell === "string" ? t.shell : "",
+              name: typeof t.name === "string" ? t.name : "",
+            },
+          ];
+        })
+      : [];
+    const splits: Record<string, "row" | "col"> = {};
+    if (typeof w.splits === "object" && w.splits !== null) {
+      for (const [k, v] of Object.entries(w.splits as Record<string, unknown>)) {
+        if (v === "row" || v === "col") splits[k] = v;
+      }
+    }
+    const view = w.workView;
+    return {
+      tabs,
+      activeTab: typeof w.activeTab === "string" ? w.activeTab : "",
+      splits,
+      workView: view === "hosts" || view === "batch" ? view : "terminal",
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeWorkspace(ws: WorkspaceState) {
+  try {
+    localStorage.setItem(KEY_WORKSPACE, JSON.stringify(ws));
+  } catch {
+    // 忽略：工作区是便利功能，存不下也不该影响使用
   }
 }
 
