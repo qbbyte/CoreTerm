@@ -21,6 +21,7 @@ MobaXterm 功能全但只跑在 Windows 且体积大，Tabby 是 Electron，Fina
 - [快捷键](#快捷键)
 - [目录结构](#目录结构)
 - [配置与数据位置](#配置与数据位置)
+- [自动更新](#自动更新)
 - [质量校验](#质量校验)
 - [已知限制与路线图](#已知限制与路线图)
 
@@ -39,7 +40,9 @@ MobaXterm 功能全但只跑在 Windows 且体积大，Tabby 是 Electron，Fina
 ### 连接与认证
 
 - 密码、私钥（含带口令的加密私钥，RSA 自动协商 `server-sig-algs`）、系统 ssh-agent 三种认证形态；密码被拒时自动再走 keyboard-interactive，服务器要 OTP / 二次口令会弹窗收答案（答案只用于这次连接，不落盘）。连接超时 15 秒，等待验证码最多 2 分钟。
-- **host key 校验走 `known_hosts` + TOFU**：首连弹指纹确认，确认后按 OpenSSH 兼容格式落盘；指纹变化直接阻断，给出「已保存 / 本次提供」两个指纹，要手动移除旧记录才会重连。
+- **host key 校验走 `known_hosts` + TOFU**：首连弹指纹确认，确认后按 OpenSSH 兼容格式落盘；同时会读系统 `~/.ssh/known_hosts`（含 `HashKnownHosts` 哈希条目），在终端里 ssh 过的机器进来不用再确认一遍。指纹变化直接阻断，给出「已保存 / 本次提供」两个指纹，确认新指纹后写进应用自己的记录（不改系统文件）。
+- **SSH 密钥管理**：「设置 → 密钥」生成 ed25519 密钥、查看与复制公钥、把公钥写进已连接主机的 `~/.ssh/authorized_keys`（幂等，目录 700 / 文件 600）。生成的私钥只存在应用数据目录，界面只暴露公钥。
+- **`ForwardAgent`**：会话可勾选把本机 ssh-agent 转发给远端（等价 `ssh -A`），远端再往内网跳时直接用本机 agent 里的密钥，私钥不外落。
 - **断线自动重连**：非主动断开时每 3 秒重试、最多 3 次，连上即清零；主机密钥变更属于安全事件，立即停下交给人处理。
 - **经由代理 / 跳板机**：SOCKS5 前置代理，或多跳跳板链 —— 一串跳板逐层 `direct-tcpip` 往里穿，每跳可独立配用户名、密码或私钥；每台机器的指纹各按自己的 `known_hosts` 记录校验。单跳会话一键保存，编辑时还能继续加跳。
 - 30 秒 keepalive，连续 3 次无回应才判定断线。
@@ -285,12 +288,13 @@ Rust 侧分层的关键约束：`domain/` 里不允许出现 `tauri::`，事件�
 
 ## 配置与数据位置
 
-应用自己只写两个文件，其余交给系统。
+应用自己只写下面这些，其余交给系统。
 
 | 内容 | 路径 | 说明 |
 | --- | --- | --- |
 | 会话 | `%APPDATA%\CoreTerm\sessions.json` | 主机、端口、用户名、认证方式、私钥路径、终端字符集、识别到的系统；勾了「记住密码」也只有 `savePassword` 布尔，没有密码本身 |
-| 已知主机 | `%APPDATA%\CoreTerm\known_hosts` | OpenSSH 兼容格式，可直接 `ssh-keygen -F <host>` 查；指纹变了要删对应行才会重新弹确认 |
+| 已知主机 | `%APPDATA%\CoreTerm\known_hosts` | OpenSSH 兼容格式，可直接 `ssh-keygen -F <host>` 查；确认新指纹后写这里。查找时同时读系统 `~/.ssh/known_hosts`（只读，不改它） |
+| SSH 密钥 | `%APPDATA%\CoreTerm\keys\` | 「设置 → 密钥」生成的私钥与同名 `.pub`；私钥不会出现在界面上 |
 | 会话日志 | `%APPDATA%\CoreTerm\logs\` | 开了「自动记录」的会话每次连接写一个 `<会话名>-YYYYMMDD-HHMMSS.log`，原始字节（含颜色），不自动清理 |
 | 工作区 | localStorage `coreterm.workspace` | 标签 id、顺序、分屏方向、当前页面；localStorage 不可用就退化成「不恢复」，不影响启动 |
 | 密码 | 系统凭据库 | 服务名 `CoreTerm`，账号为 `用户名@主机:端口`；Windows 凭据管理器 / macOS 钥匙串 / Linux Secret Service，按当前登录用户加密 |
@@ -300,6 +304,39 @@ Rust 侧分层的关键约束：`domain/` 里不允许出现 `tauri::`，事件�
 
 - 目前 macOS / Linux 上路径用的是 `~/CoreTerm/`，不是平台惯例的 `~/Library/Application Support` 与 `~/.local/share`——实现里只读 `APPDATA`，取不到就回退 `$HOME`。要迁移到系统标准目录，改 `sessions.rs` 的 `base_dir()` 一处即可，历史文件需要手动搬。
 - 设置面板的「数据」页可以一键清除全部凭据，但不会删除 `sessions.json`，会话本身保留。
+
+## 自动更新
+
+设置面板「数据 → 关于」里的「检查更新」读取
+`https://github.com/qbbyte/CoreTerm/releases/latest/download/latest.json`，
+下载安装包后先用内置公钥验签，验签不过不会安装。
+
+发布侧（`.github/workflows/release.yml`）的配置步骤：
+
+1. 生成密钥（只做一次）：
+
+   ```bash
+   npm run tauri signer generate -w ~/.tauri/coreterm.key
+   ```
+
+   Windows PowerShell 用 `-w "$env:USERPROFILE\.tauri\coreterm.key"`。
+2. 把生成的 `.key.pub` 内容填进 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`。
+   仓库里已经填好一把；换密钥时公钥与私钥必须成对更新。
+3. 在仓库 Secrets 里加两项：
+
+   | Secret | 值 |
+   | --- | --- |
+   | `TAURI_SIGNING_PRIVATE_KEY` | 私钥文件内容（整段）；也可以是私钥文件路径 |
+   | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | 私钥口令；生成时没设口令就留空 |
+
+4. 推 `v*` tag。CI 检测到私钥后自动加 `--config src-tauri/tauri.updater.conf.json`
+   （打开 `createUpdaterArtifacts`），产出各平台安装包的 `.sig` 与 `latest.json`，
+   并把 Release 直接发布（不是草稿）—— `releases/latest/download/latest.json`
+   只认已发布的 Release。
+
+没有配置私钥时，工作流照旧出普通安装包，只是没有更新通道；本地 `npm run tauri:build`
+也不会因为缺少签名密钥而失败。私钥丢了就无法再给已发布的版本发更新，只能换一把新的
+并让用户重装，所以要把 `coreterm.key` 备份好。
 
 ## 质量校验
 
@@ -312,7 +349,7 @@ Rust 侧分层的关键约束：`domain/` 里不允许出现 `tauri::`，事件�
 
 clippy 在 `Cargo.toml` 的 `[lints]` 里开了 pedantic 全档，CI 再加 `-D warnings`，警告直接算失败。
 
-- **Rust 侧 70 项单测**：分段解析、目录遍历、编码探测、SOCKS5 握手、凭据读写、`os-release` 解析与族归纳、日志尾读、本地 pty 起停、会话日志文件名与原始字节落盘等纯逻辑；领域层不出现 `tauri::`，因此能脱离窗口运行。
+- **Rust 侧 76 项单测**：分段解析、目录遍历、编码探测、SOCKS5 握手、凭据读写、`os-release` 解析与族归纳、日志尾读、本地 pty 起停、会话日志文件名与原始字节落盘、`known_hosts` 明文 / 哈希条目匹配、密钥生成与公钥解析等纯逻辑；领域层不出现 `tauri::`，因此能脱离窗口运行。
 - **前端 126 项单测**：大小 / 速度 / 时间格式化、错误文案兜底、base64 解码与非法编码回退、终端字符集标签归一、工作区快照的脏数据校验、传输进度边界（0 字节、传完但对不齐、超量）、品牌色对比度校正、分组树（多级计数、空目录、手动顺序）、快速连接地址解析（端口 / IPv6 / ssh:// / 非法输入）、事件日志落盘的脏数据与上限。有业务价值的计算尽量留在 `utils/`，组件只做装配。
 
 ## 已知限制与路线图
@@ -323,7 +360,6 @@ clippy 在 `Cargo.toml` 的 `[lints]` 里开了 pedantic 全档，CI 再加 `-D 
 
 - **资源监控只支持 Linux**，非 Linux 明确显示「不支持」而不填零值。容器内读到的 `/proc/meminfo` 是宿主机视图，暂不做 cgroup 校正。
 - **快速连接的标签是临时的**：没有名字、分组、私钥等完整配置，不写 `sessions.json`，关标签即消失；要长期保留仍走「新建主机」。
-- **自动更新只有骨架**：插件、`plugins.updater` 配置与设置页的检查 / 安装入口已经接通，但签名密钥、`latest.json` 发布产物与 `createUpdaterArtifacts` 还没配，检查更新会直接报错并显示原因。
 - **主机图标靠 `os-release` + 标记文件识别**：两者都没有的极简系统（scratch、纯 busybox）只能按内核名归到通用 Linux 图标；`almalinux` / `openSUSE` / `Gentoo` / `Manjaro` 仍用单色字形 —— 不是漏做，是找不到能直接内联的官方彩色 SVG 原件（get-icon、dashboard-icons 里没有或只有「徽标 + 文字」的组合标，缩到 15px 只剩一团糊）。
 - **端口转发规则不随应用启动而启动** —— 没有连接就没有转发。
 - **`-R` 受服务端 `AllowTcpForwarding` 限制**：很多默认配置只允许 `-L`，报错会明确写出远端拒绝监听，不会假装成功。
@@ -339,15 +375,13 @@ clippy 在 `Cargo.toml` 的 `[lints]` 里开了 pedantic 全档，CI 再加 `-D 
 - **本地终端不进 `sessions.json`**：它没有地址与凭据，主机库与「会话包」导出里都不会出现；重启后靠工作区记录按原来的 shell 重建，历史输出不留。
 - **SFTP 权限只能改数字 `uid` / `gid`**：服务端不返回用户名时没法按名字填；`setstat` 本身不带名字解析。
 - **macOS 包未签名未公证**，首次打开需要右键「打开」或去掉隔离属性。
-- **没有自动更新**，新版本要手动去 Releases 下载覆盖安装。
+- **自动更新依赖仓库 Secrets 里的签名私钥**：没配私钥的构建不会产出 `latest.json`，应用内检查更新会失败并显示原因（见「自动更新」一节）。
 
 ### 路线图
 
 按「用户感知 ÷ 工作量」排的，前面的优先：
 
-1. **`ssh-agent` 转发到远端**（`ForwardAgent`）—— 跳板机场景才用得上。
-2. **把自动更新真正打通** —— 签名密钥、`createUpdaterArtifacts` 与 `latest.json` 发布脚本就位后即可开箱使用（代码侧骨架已完成）。
-3. 面板内拖拽移动文件、X11 转发。
+1. 面板内拖拽移动文件、X11 转发。
 
 有意不做：内置 SFTP 编辑器、Docker / K8s 面板、集群批量管理、插件系统。定位是轻量的一体化客户端，不是运维平台。
 

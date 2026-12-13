@@ -7,15 +7,25 @@
 
 ### 变更
 
+- **主机密钥复用系统 `known_hosts`**：连接时先查应用自己的 `known_hosts`，再查系统 OpenSSH 的 `~/.ssh/known_hosts`（兼容 `HashKnownHosts` 的 `|1|salt|hash` 条目、逗号分隔别名；`@cert-authority` / `@revoked` 标记行跳过）。在终端里 ssh 过的机器，进应用不必再确认一次。系统文件只读不写；用户在「主机密钥已变化」提示里确认新指纹后，新记录写进应用自己的文件并优先命中，不再被系统文件里的旧记录反复阻断（按钮文案相应改成「信任新指纹并重连」）。
+
+- **SSH 密钥管理（设置 → 密钥）**：新增 `ssh_key_list` / `ssh_key_generate` / `ssh_key_inspect` / `ssh_key_deploy` 四个命令。生成 ed25519 密钥到 `<app_dir>/keys`（Unix 上私钥 600），列表只暴露公钥与 `SHA256` 指纹，可查看 / 复制完整公钥；「部署」把公钥写进已连接主机的 `~/.ssh/authorized_keys` —— 一条幂等命令（`grep -qxF` 命中就跳过，目录 700、文件 600），重复部署不会追加第二行，也不改其它公钥。选 `~/.ssh` 里已有的私钥同样能看公钥、能部署。新建会话的「私钥」一行多了生成按钮，生成即回填路径。
+
+- **`ForwardAgent`（ssh-agent 转发）**：会话可勾选把本机 ssh-agent 转发给远端（等价 `ssh -A`）。`ConnectOpts` 新增 `forward_agent`、`SessionMeta` 新增可选 `forwardAgent`；申请 PTY 后向服务端发 `auth-agent-req`，服务端推来的 `auth-agent@openssh.com` 通道由 `ClientHandler` 桥接到本机 agent（Windows 走 `\\.\pipe\openssh-ssh-agent`，Unix 走 `SSH_AUTH_SOCK`）。跳板链的中间跳一律不转发 —— 只有最终会话需要；服务端不支持时静默跳过，不影响登录。
+
+- **自动更新真正打通**：`plugins.updater.pubkey` 换成真实的 minisign 公钥；发布工作流在仓库配好 `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 后自动叠加 `src-tauri/tauri.updater.conf.json`（打开 `createUpdaterArtifacts`），产出各平台安装包的 `.sig` 与 `latest.json`，并把 `releaseDraft` 改为 `false` —— 草稿 Release 的 `releases/latest/download/latest.json` 客户端取不到，原先 `releaseDraft: true` 与更新通道互相矛盾。没配私钥时照旧出普通安装包，本地 `tauri build` 不会因为缺签名密钥失败。生成密钥、填公钥、配 Secret 的步骤见 README「自动更新」。
+
 - **快速连接**：主机库顶栏多了一条 `user@host[:port]` 输入框（也认 `ssh://` 与 IPv6 的 `[::1]:22`），回车即开标签。命中主机库里已有的同一台机器就直接打开那条会话；系统凭据库里存过这台机器的密码就自动连；都没有时开一个**临时会话**，标签停在密码框，输完回车即连。临时会话不写 `sessions.json`、不进主机库与会话包，关标签即消失 —— 快速连接代表「连一次」，要长期保留仍走「新建主机」。地址解析抽在 `utils/quickconnect.ts`，端口越界、缺用户名、不带方括号的 IPv6 都当场给出可读提示。
 
 - **最近连接与星标置顶**：成功连上后把会话 id 记进 `coreterm.recent`（最多 12 条，倒序），左栏在「全部主机」下面多出一个「最近连接」筛选项，按连接时间排；会话删掉后记录跟着清，不会留下点不开的条目。主机行悬停多了星标按钮，标过的机器在所有视图里都排在未标的前面（`sessions.json` 新增可选字段 `starred`，老数据缺省即未标，不用迁移）；「最近连接」视图严格按时间排，不受星标影响。
 
-- **自动更新骨架**：接入 `tauri-plugin-updater`（Rust 插件 + `plugins.updater` 配置 + `updater:default` 权限），设置 · 数据页新增「关于」区块：显示当前版本、检查更新、发现新版本后下载并安装。签名公钥、`createUpdaterArtifacts` 与 `latest.json` 发布产物还没配，所以现在点「检查更新」会直接报错并显示原因 —— 有意为之，不假装「已是最新」。签名密钥就位后按 README 路线图补齐发布脚本即可开箱使用。
+- **自动更新入口**：接入 `tauri-plugin-updater`（Rust 插件 + `plugins.updater` 配置 + `updater:default` 权限），设置 · 数据页新增「关于」区块：显示当前版本、检查更新、发现新版本后下载并安装。
 
 ### 修复
 
 - **本地终端一打开就让进程 abort**：`local_open` 是同步 Tauri 命令，跑在 WebView 的 IPC 回调（主线程）上，那里没有 Tokio runtime；`localterm::open` 里的 `tokio::task::spawn_blocking` 直接 panic（`there is no reactor running`），而 panic 穿过 WebView2 的 COM 回调无法 unwind，进程以 `STATUS_STACK_BUFFER_OVERRUN` 退出。读 / 写循环改用 `std::thread::spawn`，不再要求调用方处在 Tokio 上下文。之前没暴露是因为单测跑在 `#[tokio::test]` 里，天然有 runtime。
+
+- **中文输入法回车误提交**：组词时按回车是「选词」，但 `keyup.enter` 的 `isComposing` 往往已经回到 false，会拿半截拼音去建分组、重命名或连接。主机分组新建 / 重命名、快速连接、SFTP 路径条与内联重命名、终端查找、快捷命令名称、服务日志、端口转发表单统一改成 `keydown.enter` + `isImeEnter()` 判断（`isComposing || keyCode === 229`，见 `src/utils/keyboard.ts`），组词期间的回车只交给输入法。
 
 - **工作区恢复**：退出时开着哪些标签、顺序、分屏方向、当前所在页面（终端 / 主机库 / 批量）都会记进 localStorage（`coreterm.workspace`），下次启动原样捡回来。恢复动作排在 `loadSessions()` 之后 —— 早一步执行的话会话还没读到，所有 SSH 标签都会被判成「已删除」。能自己认证的会话（agent / 有私钥 / 记得住密码）恢复后自动重连，密码类会先从凭据库补一次，仍拿不到就停在未连接状态并提示「点连接重新输入」，不硬连成一次认证失败；本地终端标签按记录的 shell 重建并直接起 shell（id 沿用，分屏与当前标签才接得回去）。被删掉的会话不留空标签，全部标签关掉再退出下次就是空工作区。只恢复布局：回滚缓冲与滚动位置不存（每个终端几百 KB 序列化数据，还要跟编码、主题对齐，收益远小于成本），要回看历史用会话日志。
 
