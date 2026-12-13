@@ -284,7 +284,7 @@ async function clearCreds() {
 
   <p class="note">
     <Info :size="11" :stroke-width="1.6" class="note-ico" />
-    更新包从 GitHub Releases 的 latest.json 读取。签名公钥与发布流程尚未配置时，
-    检查会直接失败并显示原因，不会假装「已是最新」。
+    更新包从 GitHub Releases 的 latest.json 读取，下载后先用内置公钥校验签名，校验不过不会安装。
+    发布与签名由 CI 完成，步骤见 README「自动更新」。
   </p>
 </template>

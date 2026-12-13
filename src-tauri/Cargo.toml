@@ -35,6 +35,11 @@ tauri-plugin-updater = "2"
 tauri-plugin-opener = "2"
 keyring = { version = "3.6.3", features = ["windows-native"] }
 portable-pty = "0.9.0"
+# 复用系统 known_hosts：HashKnownHosts 条目用 HMAC-SHA1 校验
+hmac = "0.12"
+sha1 = "0.10"
+# 生成 ed25519 密钥时需要密码学安全的随机源
+rand = "0.8"
 
 [profile.release]
 codegen-units = 1

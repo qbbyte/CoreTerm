@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref, watch, computed } from "vue";
-import { X, FolderOpen, ChevronRight, Plus } from "lucide-vue-next";
+import { X, FolderOpen, ChevronRight, Plus, KeyRound } from "lucide-vue-next";
 import { open } from "@tauri-apps/plugin-dialog";
+import { sshKeyGenerate } from "../api/key";
 import {
   store,
   focusActiveTerminal,
@@ -41,6 +42,8 @@ const form = ref({
   keyPath: "",
   /** 连上后是否自动记录终端输出；新建时跟随设置里的默认值 */
   autoLog: false,
+  /** 连上后是否把本机 ssh-agent 转发给远端（ssh -A） */
+  forwardAgent: false,
   proxyKind: "direct" as ProxyKind,
   proxyHost: "",
   proxyPort: 1080,
@@ -50,6 +53,8 @@ const form = ref({
 });
 const err = ref("");
 const busy = ref(false);
+/** 生成密钥的短忙标记：只锁那一个按钮，不影响整表单 */
+const keyBusy = ref(false);
 
 const proxyOpen = ref(false);
 
@@ -87,8 +92,23 @@ async function pickKey(target: "host" | "proxy" = "host", hopIndex = 0) {
   }
 }
 
-/** 存盘用的 proxy：不含密码，密码走系统凭据库；一跳写成 jump，多跳写 chain */
-function buildProxy(): ProxyConfig | null {
+/** 在应用密钥目录生成一把 ed25519，直接把路径填进表单 */
+async function generateKey() {
+  if (keyBusy.value) return;
+  keyBusy.value = true;
+  err.value = "";
+  try {
+    const info = await sshKeyGenerate("id_ed25519");
+    form.value.authType = "key";
+    form.value.keyPath = info.privatePath;
+  } catch (e) {
+    err.value = errText(e, "生成密钥失败");
+  } finally {
+    keyBusy.value = false;
+  }
+}
+
+/** 存盘用的 proxy：不含密码，密码走系统凭据库；一跳写成 jump，多跳写 chain */function buildProxy(): ProxyConfig | null {
   const kind = form.value.proxyKind;
   if (kind === "direct") return null;
   if (kind === "socks5") {
@@ -130,6 +150,7 @@ watch(
         authType: "password",
         keyPath: "",
         autoLog: store.ui.autoLogDefault,
+        forwardAgent: false,
         proxyKind: "direct",
         proxyHost: "",
         proxyPort: 1080,
@@ -174,6 +195,7 @@ watch(
       keyPath: e.keyPath ?? "",
       // 没表过态的会话（老数据）按当前默认值展示，保存后才落成显式选择
       autoLog: e.autoLog ?? store.ui.autoLogDefault,
+      forwardAgent: !!e.forwardAgent,
       proxyKind: proxy?.kind === "socks5" ? "socks5" : proxy && proxy.kind !== "direct" ? "jump" : "direct",
       proxyHost: proxy?.kind === "socks5" ? proxy.host : "",
       proxyPort: proxy?.kind === "socks5" ? proxy.port : 1080,
@@ -221,6 +243,7 @@ async function submit() {
     authType: form.value.authType,
     keyPath: form.value.authType === "key" ? form.value.keyPath.trim() : "",
     autoLog: form.value.autoLog,
+    forwardAgent: form.value.forwardAgent,
     proxy,
   };
   try {
@@ -477,12 +500,25 @@ async function submit() {
             <button class="pick" title="选择私钥文件" @click="pickKey('host')">
               <FolderOpen :size="13" :stroke-width="1.5" />
             </button>
+            <button
+              class="pick"
+              :disabled="keyBusy"
+              title="在应用密钥目录生成一把 ed25519 密钥"
+              @click="generateKey"
+            >
+              <KeyRound :size="13" :stroke-width="1.5" />
+            </button>
           </div>
         </label>
 
         <label v-if="form.authType === 'password'" class="check">
           <input v-model="form.savePassword" type="checkbox" />
           <span>记住密码（存入系统凭据库，连接成功后写入）</span>
+        </label>
+
+        <label class="check">
+          <input v-model="form.forwardAgent" type="checkbox" />
+          <span>转发 ssh-agent（ForwardAgent）：远端可直接用本机 agent 里的密钥</span>
         </label>
 
         <label class="check">
@@ -497,7 +533,8 @@ async function submit() {
             sessions.json。
           </template>
           <template v-else-if="form.authType === 'key'">
-            私钥口令（如果有）在连接时输入，不落盘。若服务器禁用了密码登录，用这种方式才能进。
+            私钥口令（如果有）在连接时输入，不落盘。钥匙按钮会生成一把 ed25519 到应用
+            密钥目录；公钥可在「设置 → 密钥」里查看、复制并部署到远端。
           </template>
           <template v-else>
             私钥和口令都由 agent 保管，应用里不留任何私钥副本。
@@ -802,6 +839,10 @@ async function submit() {
   border-color: var(--c-accent);
   color: var(--c-accent);
   background: var(--c-accent-soft);
+}
+.pick:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .dlg-foot {

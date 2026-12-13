@@ -13,6 +13,7 @@ pub mod credential;
 pub mod forward;
 pub mod batch;
 pub mod host;
+pub mod key;
 pub mod local_fs;
 pub mod localterm;
 pub mod logtail;

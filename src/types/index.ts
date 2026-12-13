@@ -62,6 +62,8 @@ export interface SessionMeta {
   autoLog?: boolean;
   /** 星标：主机库排序时的第一优先级，连不连都置顶 */
   starred?: boolean;
+  /** 连上后把本机 ssh-agent 转发给远端（等价 `ssh -A`） */
+  forwardAgent?: boolean;
 }
 
 /** 本机可选 shell（`local_shells` 的返回项） */
@@ -164,6 +166,8 @@ export interface ConnectOptions {
   keyPassphrase?: string | null;
   /** 走系统 ssh-agent 认证；为真时忽略 password 与 keyPath */
   useAgent?: boolean;
+  /** 连上后把本机 ssh-agent 转发给远端（`ssh -A`） */
+  forwardAgent?: boolean;
   acceptFingerprint?: string | null;
   cols?: number;
   rows?: number;
@@ -311,6 +315,20 @@ export interface TransferProgressEvent {
 export interface CredentialResult {
   password: string;
   found: boolean;
+}
+
+/** 一把 SSH 密钥（只带公钥，私钥内容不会出现在前端）。 */
+export interface SshKeyInfo {
+  /** 文件名，如 `id_ed25519` */
+  name: string;
+  privatePath: string;
+  publicPath: string;
+  /** OpenSSH 一行格式公钥 */
+  publicKey: string;
+  /** `SHA256:...` 指纹 */
+  fingerprint: string;
+  /** 是否在应用自己的密钥目录里 */
+  managed: boolean;
 }
 
 export interface LocalFileInfo {

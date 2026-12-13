@@ -13,4 +13,5 @@ pub mod sessionlog;
 pub mod sessions;
 pub mod ssh;
 pub mod ssh_config;
+pub mod sshkeys;
 pub mod sysmon;

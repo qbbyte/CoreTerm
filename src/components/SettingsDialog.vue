@@ -9,19 +9,21 @@
  */
 
 import { ref } from "vue";
-import { HardDrive, Keyboard, SquareTerminal, Type, X } from "lucide-vue-next";
+import { HardDrive, KeyRound, Keyboard, SquareTerminal, Type, X } from "lucide-vue-next";
 import { store } from "../store";
 import ModalDialog from "./common/ModalDialog.vue";
 import SettingsData from "./settings/SettingsData.vue";
 import SettingsKeys from "./settings/SettingsKeys.vue";
 import SettingsLogin from "./settings/SettingsLogin.vue";
 import SettingsLook from "./settings/SettingsLook.vue";
+import SettingsSshKeys from "./settings/SettingsSshKeys.vue";
 
-type TabId = "look" | "login" | "data" | "keys";
+type TabId = "look" | "login" | "sshkeys" | "data" | "keys";
 
 const TABS: { id: TabId; label: string; icon: unknown }[] = [
   { id: "look", label: "外观", icon: Type },
   { id: "login", label: "登录", icon: SquareTerminal },
+  { id: "sshkeys", label: "密钥", icon: KeyRound },
   { id: "data", label: "数据", icon: HardDrive },
   { id: "keys", label: "快捷键", icon: Keyboard },
 ];
@@ -29,6 +31,7 @@ const TABS: { id: TabId; label: string; icon: unknown }[] = [
 const TITLES: Record<TabId, string> = {
   look: "外观",
   login: "登录",
+  sshkeys: "SSH 密钥",
   data: "数据",
   keys: "快捷键",
 };
@@ -83,6 +86,7 @@ function close() {
         <div class="main-body">
           <SettingsLook v-if="tab === 'look'" />
           <SettingsLogin v-else-if="tab === 'login'" />
+          <SettingsSshKeys v-else-if="tab === 'sshkeys'" />
           <SettingsData v-else-if="tab === 'data'" />
           <SettingsKeys v-else />
 

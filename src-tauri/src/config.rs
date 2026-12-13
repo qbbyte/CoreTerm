@@ -96,5 +96,8 @@ pub const LOG_DIR: &str = "logs";
 /// 主机密钥指纹文件（OpenSSH `known_hosts` 格式）。
 pub const KNOWN_HOSTS_FILE: &str = "known_hosts";
 
+/// 应用生成的 SSH 密钥目录（`<app_dir>/keys`）。
+pub const SSH_KEYS_DIR: &str = "keys";
+
 /// 系统凭据库里使用的服务名。
 pub const CRED_SERVICE: &str = "CoreTerm";
