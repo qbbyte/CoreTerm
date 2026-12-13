@@ -15,11 +15,13 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const version = JSON.parse(readFileSync("package.json", "utf8")).version;
@@ -45,11 +47,6 @@ const usageNote = `CoreTerm ${version} 绿色版（免安装）
 function fail(msg) {
   console.error(`✗ ${msg}`);
   process.exit(1);
-}
-
-function ensureDir(dir) {
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
 }
 
 function zipOnWindows(dir, zip) {
@@ -81,12 +78,16 @@ if (process.platform === "win32") {
   if (!existsSync(exe)) {
     fail(`找不到 ${exe}，先运行 npm run tauri -- build --no-bundle`);
   }
-  const dir = join(outDir, `CoreTerm_${version}_portable_x64`);
-  ensureDir(dir);
+  // 暂存目录放在系统临时目录：out/ 里只留最终产物，
+  // 否则 `gh release upload out/*` 会把这个文件夹也当成资产上传（Windows 上直接报 Incorrect function）
+  const stage = mkdtempSync(join(tmpdir(), "coreterm-portable-"));
+  const dir = join(stage, `CoreTerm_${version}_portable_x64`);
+  mkdirSync(dir, { recursive: true });
   cpSync(exe, join(dir, "CoreTerm.exe"));
   writeFileSync(join(dir, "使用说明.txt"), usageNote, "utf8");
-  const zip = `${dir}.zip`;
+  const zip = join(outDir, `CoreTerm_${version}_portable_x64.zip`);
   zipOnWindows(dir, zip);
+  rmSync(stage, { recursive: true, force: true });
   console.log(`\n✓ 绿色版：${zip}`);
 } else if (process.platform === "darwin") {
   const app = join(releaseDir, "bundle", "macos", "CoreTerm.app");

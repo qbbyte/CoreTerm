@@ -151,7 +151,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           shopt -s nullglob
-          files=(out/*)
+          # 只上传最终产物：Windows / macOS 是 zip，Linux 是 AppImage
+          files=(out/*.zip out/*.AppImage)
           if [ ${#files[@]} -eq 0 ]; then
             echo "::warning::没有生成绿色版，跳过上传"
             exit 0

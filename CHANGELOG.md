@@ -7,7 +7,7 @@
 
 ### 变更
 
-- **同时提供安装版与绿色版**：新增 `npm run build:portable`（`tauri build --no-bundle` + `scripts/package-portable.mjs`）、`build:installer`、`build:both` 三个脚本。绿色版把 release 可执行文件与一份使用说明（WebView2 依赖、SmartScreen 解除、数据目录、覆盖升级）压成 `out/CoreTerm_<版本>_portable_x64.zip`（macOS 压 `.app`，Linux 直接收 AppImage）；不写注册表、免管理员权限，删目录即卸载。发布工作流在安装包之后再生成绿色版并用 `gh release upload` 挂到同一个 Release，两种形态共享同一份数据目录与密钥，绿色版不参与自动更新。
+- **同时提供安装版与绿色版**：新增 `npm run build:portable`（`tauri build --no-bundle` + `scripts/package-portable.mjs`）、`build:installer`、`build:both` 三个脚本。绿色版把 release 可执行文件与一份使用说明（WebView2 依赖、SmartScreen 解除、数据目录、覆盖升级）压成 `out/CoreTerm_<版本>_portable_x64.zip`（macOS 压 `.app`，Linux 直接收 AppImage）；不写注册表、免管理员权限，删目录即卸载。发布工作流在安装包之后再生成绿色版并用 `gh release upload` 挂到同一个 Release，两种形态共享同一份数据目录与密钥，绿色版不参与自动更新。绿色版的暂存目录放在系统临时目录、上传只匹配 `out/*.zip` / `out/*.AppImage` —— 早先把暂存文件夹留在 `out/` 里，`gh release upload out/*` 会把文件夹当资产上传，Windows 上直接报 `Incorrect function`。
 
 - **修复主机拖不进目录**：Windows 上 Tauri 必须开着原生文件拖放（SFTP 从资源管理器拖文件上传依赖 `dragDropEnabled`），而 WebView2 会连带把页面内的 HTML5 拖拽事件吞掉，导致「把主机拖到左侧目录」在 Windows 上完全没反应（macOS / Linux 正常）。主机行与目录节点的移动改成自绘的指针拖拽：按下记起点、位移超过 4px 才算拖动，跟手显示一个名称标签，松手时用 `elementFromPoint` 反查 `[data-drop]` 目标；目录高亮、禁止拖进自身/子孙、拖目录到「全部主机」回根级的规则与原来一致。拖动结束后 250ms 内的点击一律忽略（用时间戳判断，WebView2 的 click 可能比 mouseup 晚一拍），松手不会顺手把会话打开；原生文件拖放不受影响。
 
