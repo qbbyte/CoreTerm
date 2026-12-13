@@ -11,7 +11,10 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri:build": "tauri build",
+    "build:installer": "tauri build",
+    "build:portable": "tauri build --no-bundle && node scripts/package-portable.mjs",
+    "build:both": "tauri build && node scripts/package-portable.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.2.0",

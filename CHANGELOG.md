@@ -7,6 +7,8 @@
 
 ### 变更
 
+- **同时提供安装版与绿色版**：新增 `npm run build:portable`（`tauri build --no-bundle` + `scripts/package-portable.mjs`）、`build:installer`、`build:both` 三个脚本。绿色版把 release 可执行文件与一份使用说明（WebView2 依赖、SmartScreen 解除、数据目录、覆盖升级）压成 `out/CoreTerm_<版本>_portable_x64.zip`（macOS 压 `.app`，Linux 直接收 AppImage）；不写注册表、免管理员权限，删目录即卸载。发布工作流在安装包之后再生成绿色版并用 `gh release upload` 挂到同一个 Release，两种形态共享同一份数据目录与密钥，绿色版不参与自动更新。
+
 - **修复主机拖不进目录**：Windows 上 Tauri 必须开着原生文件拖放（SFTP 从资源管理器拖文件上传依赖 `dragDropEnabled`），而 WebView2 会连带把页面内的 HTML5 拖拽事件吞掉，导致「把主机拖到左侧目录」在 Windows 上完全没反应（macOS / Linux 正常）。主机行与目录节点的移动改成自绘的指针拖拽：按下记起点、位移超过 4px 才算拖动，跟手显示一个名称标签，松手时用 `elementFromPoint` 反查 `[data-drop]` 目标；目录高亮、禁止拖进自身/子孙、拖目录到「全部主机」回根级的规则与原来一致。拖动结束后 250ms 内的点击一律忽略（用时间戳判断，WebView2 的 click 可能比 mouseup 晚一拍），松手不会顺手把会话打开；原生文件拖放不受影响。
 
 - **主机密钥复用系统 `known_hosts`**：连接时先查应用自己的 `known_hosts`，再查系统 OpenSSH 的 `~/.ssh/known_hosts`（兼容 `HashKnownHosts` 的 `|1|salt|hash` 条目、逗号分隔别名；`@cert-authority` / `@revoked` 标记行跳过）。在终端里 ssh 过的机器，进应用不必再确认一次。系统文件只读不写；用户在「主机密钥已变化」提示里确认新指纹后，新记录写进应用自己的文件并优先命中，不再被系统文件里的旧记录反复阻断（按钮文案相应改成「信任新指纹并重连」）。

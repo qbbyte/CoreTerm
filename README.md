@@ -182,6 +182,22 @@ npm run tauri:build   # 打包，产物在 src-tauri/target/release/bundle/
 | `npm run test` | `vitest run`（126 条） |
 | `npm run tauri:dev` / `tauri:build` | 带 Rust 的开发 / 打包 |
 
+### 安装版与绿色版
+
+同一份代码出两种形态，互不影响：
+
+| 形态 | 命令 | 产物 |
+| --- | --- | --- |
+| 安装版 | `npm run build:installer` | `src-tauri/target/release/bundle/` 下的 `.msi` / `_x64-setup.exe`（macOS `.dmg`，Linux `.deb`） |
+| 绿色版 | `npm run build:portable` | `out/CoreTerm_<版本>_portable_x64.zip` |
+| 两个都要 | `npm run build:both` | 上面两项 |
+
+绿色版就是 release 里的可执行文件加一份使用说明压成的 zip：不写注册表、不需要管理员权限，解压双击即用，删掉文件夹即卸载。数据目录与安装版相同（`%APPDATA%\com.qbbyte.coreterm`），**覆盖 exe 即完成升级**；代价是没有自动更新，也不创建快捷方式与文件关联。
+
+发布时 CI 会把两种产物一起挂到 Release：Windows 是安装包 + `_portable_x64.zip`，macOS 是 `.dmg` + `_portable_macos.zip`，Linux 是 `.deb` + `.AppImage`（AppImage 本身就是绿色版）。
+
+Windows 10 双击绿色版没反应通常是缺 WebView2 运行时，见上文「系统要求」。
+
 ## 快捷键
 
 macOS 上 `Ctrl` 一律换成 `Cmd`（代码里两者等价处理）。

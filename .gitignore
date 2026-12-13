@@ -3,6 +3,9 @@ dist/
 .DS_Store
 *.log
 
+# 打包产物（绿色版 zip）
+out/
+
 # Rust
 src-tauri/target/
 src-tauri/gen/

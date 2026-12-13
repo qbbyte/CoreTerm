@@ -127,7 +127,9 @@ jobs:
           releaseBody: |
             安装包见下方 Assets：Windows 取 `.msi` 或 `_x64-setup.exe`，macOS 取 `.dmg`（universal，Intel 与 Apple Silicon 通用），Linux 取 `.AppImage` 或 `.deb`。
 
-            应用内「检查更新」读取本页的 `latest.json`，由它决定下载哪个安装包。
+            免安装的绿色版：Windows 取 `_portable_x64.zip`，解压后双击 `CoreTerm.exe`；macOS 取 `_portable_macos.zip`，解压出 `.app` 直接用；Linux 的 `.AppImage` 本身就是绿色版。
+
+            应用内「检查更新」读取本页的 `latest.json`，由它决定下载哪个安装包；绿色版不支持自动更新，覆盖文件即可升级。
 
             macOS 未签名版本首次打开请右键应用选「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/CoreTerm.app`。
 
@@ -136,3 +138,22 @@ jobs:
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }} ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && '--config src-tauri/tauri.updater.conf.json' || '' }}
+
+      # 同一份可执行文件再出一个免安装的绿色版；Linux 的 AppImage 本身就是绿色版
+      - name: 生成绿色版
+        shell: bash
+        run: node scripts/package-portable.mjs ${{ matrix.platform == 'macos-latest' && 'universal-apple-darwin' || '' }}
+
+      - name: 把绿色版挂到 Release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          shopt -s nullglob
+          files=(out/*)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::warning::没有生成绿色版，跳过上传"
+            exit 0
+          fi
+          gh release upload "${GITHUB_REF_NAME}" "${files[@]}" --clobber
