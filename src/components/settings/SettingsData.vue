@@ -7,13 +7,25 @@
  */
 
 import { computed, onMounted, ref } from "vue";
-import { Check, Copy, Download, FileKey2, FileText, KeyRound, Trash2, Upload } from "lucide-vue-next";
-import { clearAllCredentials, store } from "../../store";
+import {
+  Check,
+  Copy,
+  Download,
+  FileKey2,
+  FileText,
+  KeyRound,
+  ScrollText,
+  Trash2,
+  Upload,
+} from "lucide-vue-next";
+import { clearAllCredentials, setAutoLogDefault, store } from "../../store";
 import { sessionsPath as sessionsPathApi } from "../../api/session";
 import { knownHostsPath } from "../../api/ssh";
+import { sessionLogsDir } from "../../api/sessionlog";
 
 const sessionsPath = ref("—");
 const knownPath = ref("—");
+const logsPath = ref("—");
 const copied = ref("");
 const cleared = ref(false);
 
@@ -29,6 +41,11 @@ onMounted(async () => {
     knownPath.value = await knownHostsPath();
   } catch {
     knownPath.value = "不可用";
+  }
+  try {
+    logsPath.value = await sessionLogsDir();
+  } catch {
+    logsPath.value = "不可用";
   }
 });
 
@@ -77,7 +94,47 @@ async function clearCreds() {
       </div>
       <div class="pval mono">{{ knownPath }}</div>
     </div>
+
+    <div class="pblock">
+      <div class="pblock-head">
+        <span class="sico">
+          <ScrollText :size="12" :stroke-width="1.5" />
+        </span>
+        <span class="slabel">会话日志</span>
+        <button class="mini-copy" title="复制路径" @click="copy('logs', logsPath)">
+          <component :is="copied === 'logs' ? Check : Copy" :size="12" :stroke-width="1.5" />
+        </button>
+      </div>
+      <div class="pval mono">{{ logsPath }}</div>
+    </div>
   </div>
+
+  <div class="sec">终端日志</div>
+  <div class="card">
+    <div class="srow">
+      <span class="sico">
+        <ScrollText :size="12" :stroke-width="1.5" />
+      </span>
+      <span class="slabel">新会话默认记录</span>
+      <span class="sval">{{ store.ui.autoLogDefault ? "连上即写盘" : "默认不记" }}</span>
+      <button
+        class="switch"
+        :class="{ on: store.ui.autoLogDefault }"
+        role="switch"
+        :aria-checked="store.ui.autoLogDefault"
+        title="只影响没有单独设置过的会话；已有的选择不会被改动"
+        @click="setAutoLogDefault(!store.ui.autoLogDefault)"
+      >
+        <i></i>
+      </button>
+    </div>
+  </div>
+
+  <p class="note">
+    <ScrollText :size="11" :stroke-width="1.6" class="note-ico" />
+    开启后每次连接都会在日志目录下新建一个文件，内容是按原始字节写下的终端输出（含颜色），
+    中断连接也不会覆盖上一次的文件。日志不会自动清理，长期开着记得定期清目录。
+  </p>
 
   <div class="sec">凭据</div>
   <div class="card">

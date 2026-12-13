@@ -8,6 +8,12 @@ use std::time::Duration;
 /// 建立 SSH 连接的总超时。握手（TCP + KEX + 认证）超过这个时间即判定失败。
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// 交互式认证（OTP / 2FA）等待用户输入的时限。
+///
+/// 比 `CONNECT_TIMEOUT` 宽得多：翻手机、等短信都要时间；但也不能无限等 ——
+/// 用户关掉窗口走开时，连接不能永远挂在认证阶段占着资源。
+pub const AUTH_PROMPT_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// 主动保活间隔。挂机时靠 keepalive 维持连接，而不是等服务端空闲超时踢人。
 pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -69,8 +75,23 @@ pub const MAX_EXEC_BYTES: usize = 512 * 1024;
 /// 应用数据目录名（`%APPDATA%\CoreTerm`、`~/.local/share/CoreTerm` 等）。
 pub const APP_DIR: &str = "CoreTerm";
 
+/// 应用数据目录本体：Windows 认 `APPDATA`，其余平台退回 `$HOME`。
+///
+/// 会话文件、`known_hosts`、会话日志都挂在这个目录下，路径只在这里算一次。
+pub fn app_dir() -> std::path::PathBuf {
+    std::env::var("APPDATA")
+        .ok()
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var("HOME").ok().map(std::path::PathBuf::from))
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join(APP_DIR)
+}
+
 /// 会话配置文件。
 pub const SESSIONS_FILE: &str = "sessions.json";
+
+/// 终端会话日志目录（`<app_dir>/logs`）。
+pub const LOG_DIR: &str = "logs";
 
 /// 主机密钥指纹文件（OpenSSH `known_hosts` 格式）。
 pub const KNOWN_HOSTS_FILE: &str = "known_hosts";

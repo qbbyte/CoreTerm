@@ -32,6 +32,7 @@ tauri-plugin-clipboard-manager = "2"
 # 终端里点 URL 交给系统浏览器：Tauri webview 里 window.open 无效
 tauri-plugin-opener = "2"
 keyring = { version = "3.6.3", features = ["windows-native"] }
+portable-pty = "0.9.0"
 
 [profile.release]
 codegen-units = 1
