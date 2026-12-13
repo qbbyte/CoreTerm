@@ -11,7 +11,7 @@
 
 - **SSH 密钥管理（设置 → 密钥）**：新增 `ssh_key_list` / `ssh_key_generate` / `ssh_key_inspect` / `ssh_key_deploy` 四个命令。生成 ed25519 密钥到 `<app_dir>/keys`（Unix 上私钥 600），列表只暴露公钥与 `SHA256` 指纹，可查看 / 复制完整公钥；「部署」把公钥写进已连接主机的 `~/.ssh/authorized_keys` —— 一条幂等命令（`grep -qxF` 命中就跳过，目录 700、文件 600），重复部署不会追加第二行，也不改其它公钥。选 `~/.ssh` 里已有的私钥同样能看公钥、能部署。新建会话的「私钥」一行多了生成按钮，生成即回填路径。
 
-- **`ForwardAgent`（ssh-agent 转发）**：会话可勾选把本机 ssh-agent 转发给远端（等价 `ssh -A`）。`ConnectOpts` 新增 `forward_agent`、`SessionMeta` 新增可选 `forwardAgent`；申请 PTY 后向服务端发 `auth-agent-req`，服务端推来的 `auth-agent@openssh.com` 通道由 `ClientHandler` 桥接到本机 agent（Windows 走 `\\.\pipe\openssh-ssh-agent`，Unix 走 `SSH_AUTH_SOCK`）。跳板链的中间跳一律不转发 —— 只有最终会话需要；服务端不支持时静默跳过，不影响登录。
+- **`ForwardAgent`（ssh-agent 转发）**：会话可勾选把本机 ssh-agent 转发给远端（等价 `ssh -A`）。`ConnectOpts` 新增 `forward_agent`、`SessionMeta` 新增可选 `forwardAgent`；申请 PTY 后向服务端发 `auth-agent-req`，服务端推来的 `auth-agent@openssh.com` 通道由 `ClientHandler` 桥接到本机 agent（Windows 走 `\\.\pipe\openssh-ssh-agent`，Unix 走 `SSH_AUTH_SOCK`）。跳板链的中间跳一律不转发 —— 只有最终会话需要；服务端不支持时不影响登录（桥接失败会往事件日志记一条警告，见下）。
 
 - **自动更新真正打通**：`plugins.updater.pubkey` 换成真实的 minisign 公钥；发布工作流在仓库配好 `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 后自动叠加 `src-tauri/tauri.updater.conf.json`（打开 `createUpdaterArtifacts`），产出各平台安装包的 `.sig` 与 `latest.json`，并把 `releaseDraft` 改为 `false` —— 草稿 Release 的 `releases/latest/download/latest.json` 客户端取不到，原先 `releaseDraft: true` 与更新通道互相矛盾。没配私钥时照旧出普通安装包，本地 `tauri build` 不会因为缺签名密钥失败。生成密钥、填公钥、配 Secret 的步骤见 README「自动更新」。
 
@@ -20,6 +20,24 @@
 - **最近连接与星标置顶**：成功连上后把会话 id 记进 `coreterm.recent`（最多 12 条，倒序），左栏在「全部主机」下面多出一个「最近连接」筛选项，按连接时间排；会话删掉后记录跟着清，不会留下点不开的条目。主机行悬停多了星标按钮，标过的机器在所有视图里都排在未标的前面（`sessions.json` 新增可选字段 `starred`，老数据缺省即未标，不用迁移）；「最近连接」视图严格按时间排，不受星标影响。
 
 - **自动更新入口**：接入 `tauri-plugin-updater`（Rust 插件 + `plugins.updater` 配置 + `updater:default` 权限），设置 · 数据页新增「关于」区块：显示当前版本、检查更新、发现新版本后下载并安装。
+
+- **私钥口令可以记住**：加密私钥每次重连都要重敲口令，密码却能托管 —— 现在私钥口令也进系统凭据库，但键是**私钥文件路径**而不是主机（同一把密钥在多个会话里复用同一条记录，换台机器也不丢）。连接栏口令框右侧多一个钥匙按钮切换「记住口令」，只在这条会话认证成功后才写入；下次连接、重启后恢复工作区自动重连都会先按路径取一次口令，取不到才留空等输入。新增 `key_pass_save` / `key_pass_get` / `key_pass_delete` 三个命令，与密码条目在凭据库里完全分开。
+
+- **部署公钥后可以顺手切换认证方式**：密钥页部署成功后会提示「把某台会话改成私钥登录」，点一下就把 `authType` / `keyPath` 写回会话配置（只改配置、不断开现有连接 —— 万一公钥还没生效，可以先用当前会话救回来）。目标若是快速连接的临时会话则明确提示先存进主机库。页面同时注明部署命令只适用于 Linux / macOS 这类 POSIX shell，Windows 远程的 `authorized_keys` 位置不同，暂不支持。
+
+- **新建会话时直接看 / 复制公钥**：选好私钥文件（或手填路径）后，输入框下方显示 `SHA256` 指纹与「复制公钥」，不用再跑到设置页。读取做了 450ms 防抖，路径没输完或不是密钥文件时静默不报错，连接时后端仍会给出准确错误。
+
+- **`ForwardAgent` 桥接失败不再静默**：本机 ssh-agent 服务没启动、`SSH_AUTH_SOCK` 没设置时，以前连接照常成功、远端却拿不到 agent，用户只会在远端敲 `ssh` 时莫名被拒。后端新增 `app:notice` 事件（`EventSink::notice`），桥接失败时记一条 `warn` 到事件日志（分类 `ForwardAgent`），给出具体原因。中途跳板机不带这个端口，失败不会记。
+
+- **跳板机的私钥口令也能记住**：新建 / 编辑会话时，每一跳填了私钥就会出现「私钥口令」输入框与「记住这一跳的私钥口令」勾选（与密码互斥显示）。口令按私钥路径存进系统凭据库，连接前由 `resolveProxy` 按路径取一次 —— 单跳与多跳链走同一条逻辑；`sessions.json` 里的 `keyPassphrase` 仍由后端清空，凭据只存在系统凭据库。编辑会话时若该密钥已有托管的记录，打开表单就会回填（显示为掩码）。
+
+- **公钥 + 密码两步认证**：服务器配 `AuthenticationMethods publickey,password` 时，以前私钥验过第一因子就被判失败（`AuthResult::Failure { partial_success: true }` 被当成普通拒绝）。现在识别 `partial_success`，按服务端给出的 `remaining_methods` 继续完成第二因子：优先用密码直连，没有再走 keyboard-interactive（OTP / 二次口令）；只允许继续交私钥时仍按「私钥被拒」报错。私钥与 agent 两条路径都走这套收尾逻辑。连接栏在密钥 / agent 认证下多出一个可选密码框（第二因子），勾了「记住登录密码」后与普通密码一样进系统凭据库、重连与工作区恢复时自动回填；单因子服务器直接忽略这个值。缺少密码时错误会明确提示「私钥已通过，还需要密码」，不再笼统地说认证失败。
+
+- **密钥页可以浏览任意位置的已有私钥**：新增「查看已有密钥」区块，用系统文件选择器挑 `~/.ssh` 里或任意位置的私钥，读出 `SHA256` 指纹与公钥后以「外部文件」条目出现在列表里，可直接查看 / 复制 / 部署；只读不改动原文件，不复制进应用目录（私钥口令也不需要）。关闭浏览即从列表移除。
+
+- **部署公钥兼容 Windows 远端**：部署前先跑一条探测命令（分别 echo `%COMSPEC%` 与 `$env:COMSPEC`），按哪一行展开判断远端默认 shell —— cmd、PowerShell、POSIX 三种各生成对应写法：Linux / macOS 仍写 `~/.ssh/authorized_keys`（700/600），Windows 写 `%USERPROFILE%\.ssh\authorized_keys`，cmd 用 `findstr /x`、PowerShell 用 `Select-String -SimpleMatch` 做整行幂等判断。探测失败退回原来的 POSIX 写法，不会把普通 Linux 主机判错。公钥行改成字符白名单（算法名与 base64 可能出现的字符），三种 shell 共用，杜绝拼接注入；成功提示也按平台显示实际路径。
+
+- **托管密钥支持重命名与删除**：新增 `ssh_key_rename` / `ssh_key_delete` 命令，只操作应用密钥目录内的文件（名字走白名单，拼不出外部路径），私钥与同名 `.pub` 一起处理；`.pub` 缺失时删除不报错。界面上重命名是行内输入（回车提交，中文输入法组词不会误触），删除需要点两次确认（第一次变成危险色「确认删除」，3 秒后复原）。改名 / 删除不会去改远端 `authorized_keys`，也不会更新已有会话里存的绝对路径 —— 页面已注明需要重新选一次私钥。
 
 ### 修复
 
