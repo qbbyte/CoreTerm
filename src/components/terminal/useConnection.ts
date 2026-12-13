@@ -312,6 +312,8 @@ export function useConnection(opts: {
         keyPath: opts.authType.value === "key" ? form.keyPath : null,
         keyPassphrase: opts.authType.value === "key" ? form.passphrase || null : null,
         useAgent,
+        // ForwardAgent 与会话一起存；本地终端没有这个开关，读出来就是 undefined
+        forwardAgent: !!opts.meta.value?.forwardAgent,
         acceptFingerprint: acceptFingerprint ?? null,
         cols: cols || undefined,
         rows: rows || undefined,
@@ -445,7 +447,10 @@ export function useConnection(opts: {
     if (!m) return;
     await forgetHost(m.host, m.port).catch(() => {});
     mismatch.value = null;
-    await connect();
+    // 旧记录也可能来自系统 ~/.ssh/known_hosts（应用不去改它），所以把本次指纹
+    // 当作"用户已确认"带回去：后端会把它写进应用自己的 known_hosts 覆盖旧记录。
+    lastTriedFp.value = m.fingerprint;
+    await connect(m.fingerprint);
   }
 
   function disconnect() {

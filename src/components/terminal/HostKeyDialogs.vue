@@ -92,12 +92,13 @@ const emit = defineEmits<{
         <span class="hk-v mono fp">{{ mismatch.fingerprint }}</span>
       </div>
       <p class="hk-note">
-        可能原因：服务器重装、密钥轮换，或中间人攻击。确认无误后才能移除旧记录重新信任。
+        可能原因：服务器重装、密钥轮换，或中间人攻击。确认无误后才能重新信任。
+        旧记录来自系统 ~/.ssh/known_hosts 时，应用不会改动该文件，只在自己的记录里覆盖它。
       </p>
     </div>
     <div class="hk-foot">
       <button class="btn-ghost btn-tiny" @click="emit('dismissMismatch')">取消</button>
-      <button class="btn-danger btn-tiny" @click="emit('forget')">移除旧记录并重连</button>
+      <button class="btn-danger btn-tiny" @click="emit('forget')">信任新指纹并重连</button>
     </div>
   </ModalDialog>
 </template>

@@ -59,6 +59,10 @@ pub struct SessionMeta {
     /// 星标：主机库排序第一优先级。老数据没有这个字段，`None` 就是未标。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub starred: Option<bool>,
+    /// 连上后是否把本机 ssh-agent 转发给远端（等价 `ssh -A`）。
+    /// `None` 等于不转发。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forward_agent: Option<bool>,
 }
 
 fn default_auth() -> String {

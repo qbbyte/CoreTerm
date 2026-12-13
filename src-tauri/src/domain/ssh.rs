@@ -11,7 +11,7 @@ use std::time::Duration;
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use russh::client;
 use russh::client::Msg;
-use russh::keys::agent::client::AgentClient;
+use russh::keys::agent::client::{AgentClient, AgentStream};
 use russh::keys::{load_secret_key, HashAlg, PrivateKeyWithHashAlg, PublicKey};
 use russh::ChannelMsg;
 use russh::Signer;
@@ -59,7 +59,11 @@ pub(crate) type RemoteTargets = Arc<Mutex<HashMap<u32, (String, u16)>>>;
 pub struct ClientHandler {
     hostkey: String,
     known_path: PathBuf,
+    /// 系统 OpenSSH 的 `known_hosts`：只读复用，不往里写
+    system_path: Option<PathBuf>,
     accept_fingerprint: Option<String>,
+    /// 本次连接是否接受服务端开 agent 转发通道（`ForwardAgent`）
+    forward_agent: bool,
     outcome: Arc<Mutex<Option<KeyOutcome>>>,
     remote: RemoteTargets,
 }
@@ -73,29 +77,34 @@ impl client::Handler for ClientHandler {
             return Ok(false);
         };
 
-        let stored = known_hosts::lookup(&self.known_path, &self.hostkey);
+        // 应用自己的记录优先，其次是系统 OpenSSH 的：用户在终端里 ssh 过的机器
+        // 不必在应用里再确认一遍
+        let stored = known_hosts::lookup(&self.known_path, &self.hostkey).or_else(|| {
+            self.system_path
+                .as_deref()
+                .and_then(|p| known_hosts::lookup(p, &self.hostkey))
+        });
+        let accepted = self
+            .accept_fingerprint
+            .as_deref()
+            .is_some_and(|fp| fp == fingerprint);
 
-        let (allowed, state, stored_fp) = if let Some(old) = stored {
-            if old.trim() == openssh.trim() {
-                (true, KeyState::Trusted, String::new())
-            } else {
+        let (allowed, state, stored_fp) = match stored {
+            Some(old) if old.trim() == openssh.trim() => (true, KeyState::Trusted, String::new()),
+            // 用户看过新旧指纹后明确确认：把新指纹写进应用自己的 known_hosts。
+            // 旧记录若来自系统文件，应用不去改它，而是靠"自己的优先"盖过它。
+            _ if accepted => {
+                let _ = known_hosts::append(&self.known_path, &self.hostkey, &openssh);
+                (true, KeyState::TrustedNew, String::new())
+            }
+            Some(old) => {
                 let fp = PublicKey::from_openssh(old.trim()).map_or_else(
                     |_| "无法解析".to_string(),
                     |k| k.fingerprint(HashAlg::Sha256).to_string(),
                 );
                 (false, KeyState::Mismatch, fp)
             }
-        } else {
-            let accepted = self
-                .accept_fingerprint
-                .as_deref()
-                .is_some_and(|fp| fp == fingerprint);
-            if accepted {
-                let _ = known_hosts::append(&self.known_path, &self.hostkey, &openssh);
-                (true, KeyState::TrustedNew, String::new())
-            } else {
-                (false, KeyState::Unknown, String::new())
-            }
+            None => (false, KeyState::Unknown, String::new()),
         };
 
         if let Ok(mut guard) = self.outcome.lock() {
@@ -108,6 +117,26 @@ impl client::Handler for ClientHandler {
         }
 
         Ok(allowed)
+    }
+
+    /// 服务端把 agent 转发的通道推过来：桥接到本机 ssh-agent 的 socket / 命名管道。
+    async fn server_channel_open_agent_forward(
+        &mut self,
+        channel: russh::Channel<Msg>,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        // 没要求转发的会话直接丢通道，别把本机 agent 暴露出去
+        if !self.forward_agent {
+            return Ok(());
+        }
+        tokio::spawn(async move {
+            let Ok(mut agent) = agent_stream().await else {
+                return;
+            };
+            let mut stream = channel.into_stream();
+            let _ = tokio::io::copy_bidirectional(&mut stream, &mut agent).await;
+        });
+        Ok(())
     }
 
     /// 服务端在 `-R` 监听的端口上收到连接，把通道推过来：按端口查本机目标并接管。
@@ -160,6 +189,10 @@ pub struct ConnectOpts {
     /// 用系统 ssh-agent 认证；打开后忽略密码与私钥路径
     #[serde(default)]
     pub use_agent: bool,
+    /// 连上后把本机 ssh-agent 转发给远端（等价于 `ssh -A`），
+    /// 远端再跳机器时可以直接用本机的密钥
+    #[serde(default)]
+    pub forward_agent: bool,
     /// 用户已确认过的主机指纹；第二次连接时回传，用于把公钥写入 `known_hosts`。
     #[serde(default)]
     pub accept_fingerprint: Option<String>,
@@ -487,19 +520,28 @@ fn client_config() -> Arc<client::Config> {
     })
 }
 
+/// 一次握手要往下带的参数：指纹确认与 agent 转发都要交给 `ClientHandler`。
+struct Handshake {
+    accept_fingerprint: Option<String>,
+    forward_agent: bool,
+}
+
 /// 每台主机一份 TOFU 校验器：指纹按 `host:port` 读 `known_hosts`。
 fn handler_for(
     state: &SshState,
     host: &str,
     port: u16,
-    accept_fingerprint: Option<String>,
+    hs: &Handshake,
     outcome: &Arc<Mutex<Option<KeyOutcome>>>,
     remote: &RemoteTargets,
 ) -> ClientHandler {
     ClientHandler {
         hostkey: known_hosts::host_key(host, port),
         known_path: state.known_path.clone(),
-        accept_fingerprint,
+        // 每次握手现取：用户可能在应用运行期间装了 OpenSSH、有了这份文件
+        system_path: known_hosts::system_path(),
+        accept_fingerprint: hs.accept_fingerprint.clone(),
+        forward_agent: hs.forward_agent,
         outcome: outcome.clone(),
         remote: remote.clone(),
     }
@@ -547,11 +589,11 @@ async fn open_direct(
     state: &SshState,
     host: &str,
     port: u16,
-    accept_fingerprint: Option<String>,
+    hs: &Handshake,
     outcome: &Arc<Mutex<Option<KeyOutcome>>>,
     remote: &RemoteTargets,
 ) -> AppResult<client::Handle<ClientHandler>> {
-    let handler = handler_for(state, host, port, accept_fingerprint, outcome, remote);
+    let handler = handler_for(state, host, port, hs, outcome, remote);
     let addr = (host.to_string(), port);
     match tokio::time::timeout(
         CONNECT_TIMEOUT,
@@ -570,7 +612,7 @@ async fn open_via_stream<R>(
     state: &SshState,
     host: &str,
     port: u16,
-    accept_fingerprint: Option<String>,
+    hs: &Handshake,
     outcome: &Arc<Mutex<Option<KeyOutcome>>>,
     remote: &RemoteTargets,
     stream: R,
@@ -578,7 +620,7 @@ async fn open_via_stream<R>(
 where
     R: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let handler = handler_for(state, host, port, accept_fingerprint, outcome, remote);
+    let handler = handler_for(state, host, port, hs, outcome, remote);
     match tokio::time::timeout(
         CONNECT_TIMEOUT,
         client::connect_stream(client_config(), stream, handler),
@@ -599,17 +641,13 @@ async fn open_any(
     outcome: &Arc<Mutex<Option<KeyOutcome>>>,
     remote: &RemoteTargets,
 ) -> AppResult<client::Handle<ClientHandler>> {
+    let hs = Handshake {
+        accept_fingerprint: opts.accept_fingerprint.clone(),
+        forward_agent: opts.forward_agent,
+    };
     match opts.proxy.as_ref() {
         None | Some(ProxySpec::Direct) => {
-            open_direct(
-                state,
-                &opts.host,
-                opts.port,
-                opts.accept_fingerprint.clone(),
-                outcome,
-                remote,
-            )
-            .await
+            open_direct(state, &opts.host, opts.port, &hs, outcome, remote).await
         }
         Some(ProxySpec::Socks5 { host, port }) => {
             let stream = proxy::socks5_stream(host, *port, &opts.host, opts.port).await?;
@@ -617,7 +655,7 @@ async fn open_any(
                 state,
                 &opts.host,
                 opts.port,
-                opts.accept_fingerprint.clone(),
+                &hs,
                 outcome,
                 remote,
                 stream,
@@ -644,6 +682,8 @@ fn hop_opts(hop: &HopSpec, target: &ConnectOpts) -> ConnectOpts {
         cols: target.cols,
         rows: target.rows,
         use_agent: target.use_agent,
+        // 转发只对最终会话有用；跳板机只过路，不把本机 agent 暴露给它
+        forward_agent: false,
         proxy: None,
         client_id: target.client_id.clone(),
         // 跳板机不记日志：它只是过路，记下来也没有终端可对应
@@ -673,15 +713,13 @@ async fn open_via_chain(
     };
 
     clear_outcome(outcome);
-    let mut handle = open_direct(
-        state,
-        &first.host,
-        first.port,
-        opts.accept_fingerprint.clone(),
-        outcome,
-        remote,
-    )
-    .await?;
+    // 链上的每一跳只过路，不转发 agent；只有最终目标那条握手带上用户的选择
+    let hop_hs = Handshake {
+        accept_fingerprint: opts.accept_fingerprint.clone(),
+        forward_agent: false,
+    };
+    let mut handle =
+        open_direct(state, &first.host, first.port, &hop_hs, outcome, remote).await?;
     authenticate(&mut handle, &hop_opts(first, opts), state, sink)
         .await
         .map_err(|e| AppError::other(format!("第一跳 {} 认证失败：{e}", hop_label(first))))?;
@@ -702,7 +740,7 @@ async fn open_via_chain(
             state,
             &hop.host,
             hop.port,
-            opts.accept_fingerprint.clone(),
+            &hop_hs,
             outcome,
             remote,
             channel.into_stream(),
@@ -724,11 +762,15 @@ async fn open_via_chain(
             ))
         })?;
     clear_outcome(outcome);
+    let target_hs = Handshake {
+        accept_fingerprint: opts.accept_fingerprint.clone(),
+        forward_agent: opts.forward_agent,
+    };
     open_via_stream(
         state,
         &opts.host,
         opts.port,
-        opts.accept_fingerprint.clone(),
+        &target_hs,
         outcome,
         remote,
         channel.into_stream(),
@@ -761,8 +803,11 @@ async fn open_via_jump(
         return Err(AppError::other("内部错误：跳板机参数缺失"));
     };
 
-    let mut jump =
-        open_direct(state, host, *port, opts.accept_fingerprint.clone(), outcome, remote).await?;
+    let jump_hs = Handshake {
+        accept_fingerprint: opts.accept_fingerprint.clone(),
+        forward_agent: false,
+    };
+    let mut jump = open_direct(state, host, *port, &jump_hs, outcome, remote).await?;
     let jump_opts = ConnectOpts {
         host: host.clone(),
         port: *port,
@@ -774,6 +819,7 @@ async fn open_via_jump(
         cols: opts.cols,
         rows: opts.rows,
         use_agent: opts.use_agent,
+        forward_agent: false,
         proxy: None,
         client_id: opts.client_id.clone(),
         log_name: None,
@@ -794,11 +840,15 @@ async fn open_via_jump(
 
     // 通道自己持有发送端：跳板机句柄在这里 drop 掉，连接照样能用
     clear_outcome(outcome);
+    let target_hs = Handshake {
+        accept_fingerprint: opts.accept_fingerprint.clone(),
+        forward_agent: opts.forward_agent,
+    };
     open_via_stream(
         state,
         &opts.host,
         opts.port,
-        opts.accept_fingerprint.clone(),
+        &target_hs,
         outcome,
         remote,
         channel.into_stream(),
@@ -947,6 +997,29 @@ async fn authenticate_interactive(
 /// Windows 上 OpenSSH 的 agent 监听在这个命名管道上。
 #[cfg(windows)]
 const AGENT_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
+
+/// 本机 ssh-agent 的原始字节流，用于 `ForwardAgent` 的通道桥接。
+///
+/// 这里不需要 agent 的协议能力（那是认证用的），只把服务端通道原样对接过去，
+/// 所以取 `into_inner()` 拿到裸流。
+async fn agent_stream() -> AppResult<Box<dyn AgentStream + Send + Unpin>> {
+    #[cfg(unix)]
+    {
+        let client = AgentClient::connect_env().await.map_err(|e| {
+            AppError::other(format!("连接 ssh-agent 失败：{e}（确认 SSH_AUTH_SOCK 已设置）"))
+        })?;
+        Ok(client.into_inner())
+    }
+    #[cfg(windows)]
+    {
+        let client = AgentClient::connect_named_pipe(AGENT_PIPE).await.map_err(|e| {
+            AppError::other(format!(
+                "连接 ssh-agent 失败：{e}（确认「OpenSSH Authentication Agent」服务已启动）"
+            ))
+        })?;
+        Ok(client.into_inner())
+    }
+}
 
 /// 用系统 ssh-agent 认证：把 agent 里的身份逐个试一遍，命中即停。
 ///
@@ -1142,6 +1215,13 @@ pub(crate) async fn exec_once(
     })
 }
 
+/// 申请 agent 转发；是否放行最终由 `ClientHandler::forward_agent` 决定。
+async fn request_agent_forward(channel: &russh::Channel<Msg>, enabled: bool) {
+    if enabled {
+        let _ = channel.agent_forward(true).await;
+    }
+}
+
 /// 建立连接并启动 PTY 事件循环。
 ///
 /// 只做业务：参数解包、错误映射、事件转发都在 `commands::ssh` 里完成。
@@ -1196,6 +1276,10 @@ pub(crate) async fn connect(
         .request_shell(true)
         .await
         .map_err(|e| AppError::other(format!("启动 shell 失败：{e}")))?;
+
+    // 申请 agent 转发：服务端之后开的 `auth-agent@openssh.com` 通道由 handler
+    // 桥接到本机 agent。服务端不支持时只是没有转发，不影响登录。
+    request_agent_forward(&channel, opts.forward_agent).await;
 
     let id = uuid::Uuid::new_v4().to_string();
     let (tx, mut rx) = mpsc::channel::<Cmd>(64);
@@ -1378,6 +1462,7 @@ mod tests {
             key_path: None,
             key_passphrase: None,
             use_agent: true,
+            forward_agent: true,
             accept_fingerprint: Some("SHA256:abc".into()),
             cols: 120,
             rows: 32,
@@ -1387,6 +1472,8 @@ mod tests {
         };
         let o = hop_opts(&hop, &target);
         assert!(o.use_agent);
+        // 转发只给最终会话，跳板机不该拿到本机 agent
+        assert!(!o.forward_agent);
         assert_eq!(o.accept_fingerprint.as_deref(), Some("SHA256:abc"));
         assert_eq!(o.host, "bastion");
         // 提问要弹回发起连接的那个标签，不能因为经过跳板就找不着人
