@@ -22,6 +22,7 @@ import {
   broadcastTargets,
   deleteCredential,
   explain,
+  findSessionMeta,
   insertToTerminal,
   loadCredential,
   saveCredential,
@@ -89,8 +90,8 @@ const remember = ref(false);
 
 const meta = computed<SessionMeta | undefined>(() => {
   const id = props.metaId ?? props.tabId;
-  // 本地终端的会话只活在内存里（store.localSessions），不写进 sessions.json
-  return store.sessions.find((s) => s.id === id) ?? store.localSessions.find((s) => s.id === id);
+  // 三种来源：落盘会话、快速连接的临时会话、本地终端的内存会话
+  return findSessionMeta(id);
 });
 
 /** 会话配的是私钥 / agent 就切到对应形态，否则走密码 */
@@ -345,6 +346,15 @@ function onWindowKey(e: KeyboardEvent) {
 
 onMounted(() => window.addEventListener("keydown", onWindowKey, true));
 onBeforeUnmount(() => window.removeEventListener("keydown", onWindowKey, true));
+
+// 快速连接的临时标签：凭据库里没有密码时，把焦点直接按到密码框，
+// 输完回车就走。许可在 quickConnect 里只发给能自动连的会话，这里不抢那种情况。
+onMounted(async () => {
+  await nextTick();
+  if (store.ui.quickFocus !== props.tabId) return;
+  store.ui.quickFocus = "";
+  paneRef.value?.querySelector<HTMLInputElement>(".f-pwd")?.focus();
+});
 
 // 切回该标签时容器才有真实尺寸，必须等 DOM 更新完再 fit
 watch(

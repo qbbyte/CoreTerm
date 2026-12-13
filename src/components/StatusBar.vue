@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { Check } from "lucide-vue-next";
-import { store, fmtSpeed, openSysPanel, setSessionEncoding } from "../store";
+import { store, findSessionMeta, fmtSpeed, openSysPanel, setSessionEncoding } from "../store";
 import { TERM_ENCODINGS, encodingLabel, normalizeEncoding } from "../utils/encoding";
 
 const label = computed(() => {
@@ -50,12 +50,9 @@ const sftpLabel = computed(() => {
   }
 });
 
-/** 当前标签的会话，标签 id 就是会话 id；本地终端只活在 localSessions 里 */
-const activeSession = computed(
-  () =>
-    store.sessions.find((s) => s.id === store.activeTab) ??
-    store.localSessions.find((s) => s.id === store.activeTab) ??
-    null
+/** 当前标签的会话，标签 id 就是会话 id；临时会话与本地终端也要能查到 */
+const activeSession = computed(() =>
+  store.activeTab ? findSessionMeta(store.activeTab) ?? null : null
 );
 
 /**

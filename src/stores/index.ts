@@ -21,6 +21,7 @@ export type { TabConn, TabMeta } from "./state";
 
 export * from "./ui";
 export * from "./session";
+export * from "./quick";
 export * from "./sessionlog";
 export * from "./workspace";
 export * from "./groups";

@@ -34,6 +34,7 @@ import {
   readLoginClear,
   readLoginScript,
   readOsBrand,
+  readRecent,
   readSnippets,
   readTermFont,
   readTermTheme,
@@ -64,6 +65,13 @@ export const store = reactive({
    * 单独放一份是为了让标签、分屏、终端外壳仍能按「会话」取到名字与 shell。
    */
   localSessions: [] as SessionMeta[],
+  /**
+   * 快速连接的临时 SSH 会话：只活在这次运行里，不写 `sessions.json`。
+   *
+   * 用户没有明确「新建主机」就不该出现在主机库或会话包里，但终端外壳、连接、
+   * SFTP 都按会话取配置，所以仍要有一份能按 id 找到的元数据。关标签即丢弃。
+   */
+  adhocSessions: [] as SessionMeta[],
   sessionsLoaded: false,
   /** 没有任何主机的空目录路径（分组本身仍从会话现算，这里只补空目录） */
   emptyGroups: readEmptyGroups() as string[],
@@ -217,6 +225,10 @@ export const store = reactive({
     workView: "terminal" as "terminal" | "hosts" | "batch",
     /** 请求主机库聚焦搜索框；主机库消费后自己置回 false */
     hostSearchFocus: false,
+    /** 最近连接过的会话 id，倒序；只存 id，删掉的会话在加载时过滤 */
+    recent: readRecent(),
+    /** 快速连接打开标签后要聚焦密码框的标签 id，终端挂载时消费一次 */
+    quickFocus: "",
     /** 递增即请求活动终端拿回焦点（弹窗关掉之后用） */
     focusTick: 0,
     /** 终端配色：只有终端区跟着变，其余 UI 由 uiTheme 管 */

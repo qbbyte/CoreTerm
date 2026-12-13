@@ -60,6 +60,8 @@ export interface SessionMeta {
    * 全局默认对老会话永远不生效。
    */
   autoLog?: boolean;
+  /** 星标：主机库排序时的第一优先级，连不连都置顶 */
+  starred?: boolean;
 }
 
 /** 本机可选 shell（`local_shells` 的返回项） */

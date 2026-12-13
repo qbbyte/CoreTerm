@@ -12,6 +12,7 @@ import type { ConnStatus, LocalShellOption, SessionMeta } from "../types";
 import { normalizeEncoding } from "../utils/encoding";
 import { deleteCredential } from "./credential";
 import { pushLog } from "./eventlog";
+import { RECENT_LIMIT, writeRecent } from "./persist";
 import { resetSftp, syncSftp } from "./sftp";
 import { store } from "./state";
 import { clearSysStats } from "./sysmon";
@@ -25,7 +26,28 @@ export async function loadSessions() {
     store.sessions = [];
   } finally {
     store.sessionsLoaded = true;
+    // 最近连接只存 id：会话删掉之后，这里要跟着清掉，别留下点不开的记录
+    const alive = new Set(store.sessions.map((s) => s.id));
+    const recent = store.ui.recent.filter((id) => alive.has(id));
+    if (recent.length !== store.ui.recent.length) {
+      store.ui.recent = recent;
+      writeRecent(recent);
+    }
   }
+}
+
+/**
+ * 按 id 找会话配置。
+ *
+ * 三种来源：落盘的 SSH 会话、快速连接的临时会话、本地终端的内存会话。
+ * 顺序固定，调用方不用关心某条标签是从哪来的。
+ */
+export function findSessionMeta(id: string): SessionMeta | undefined {
+  return (
+    store.sessions.find((s) => s.id === id) ??
+    store.adhocSessions.find((s) => s.id === id) ??
+    store.localSessions.find((s) => s.id === id)
+  );
 }
 
 export async function upsertSession(meta: SessionMeta) {
@@ -92,8 +114,45 @@ export async function deleteSession(id: string) {
   const meta = store.sessions.find((s) => s.id === id);
   if (store.tabs.find((t) => t.id === id)) closeTab(id);
   store.sessions = await sessionDelete(id);
+  forgetRecent(id);
   // 会话没了，凭据也要跟着清掉，避免留下无主密码
   if (meta) await deleteCredential(meta);
+}
+
+/**
+ * 星标开关：写回 `sessions.json`，主机库排序时星标永远压在未标的前面。
+ *
+ * 落盘失败只记一行日志：界面上的星星先不翻，重新读一次列表就回到真实状态，
+ * 总比显示成"已标"但下次启动又消失要好。
+ */
+export async function toggleStar(id: string) {
+  const meta = store.sessions.find((s) => s.id === id);
+  if (!meta) return;
+  try {
+    store.sessions = await sessionUpsert({ ...meta, starred: !meta.starred });
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    pushLog("warn", "主机库", `保存星标失败：${why}`);
+  }
+}
+
+/** 最近连接：成功连上后把会话 id 挪到最前面，超出的截掉 */
+export function rememberRecent(id: string) {
+  // 临时会话与分屏块不在会话表里，记下来也点不开
+  if (!store.sessions.some((s) => s.id === id)) return;
+  const next = [id, ...store.ui.recent.filter((x) => x !== id)].slice(0, RECENT_LIMIT);
+  if (next.length === store.ui.recent.length && next.every((v, i) => v === store.ui.recent[i])) {
+    return;
+  }
+  store.ui.recent = next;
+  writeRecent(next);
+}
+
+function forgetRecent(id: string) {
+  const next = store.ui.recent.filter((x) => x !== id);
+  if (next.length === store.ui.recent.length) return;
+  store.ui.recent = next;
+  writeRecent(next);
 }
 
 // 分组不走这里：分组树由 src/utils/groups.ts 从会话列表现算（路径 `/` 分层）
@@ -171,6 +230,31 @@ export function localMetaOf(id: string): SessionMeta | undefined {
 }
 
 /**
+ * 快速连接的临时 SSH 会话：有地址、有凭据，但不进主机库。
+ *
+ * 不落盘是刻意的 —— 用户只是"连一次"，不等于要把它收进主机库；
+ * 需要长期保留时仍走「新建主机」，那条路径才有名字、分组、私钥等完整配置。
+ */
+export function openAdhocSession(target: {
+  user: string;
+  host: string;
+  port: number;
+}): SessionMeta {
+  const meta: SessionMeta = {
+    id: crypto.randomUUID(),
+    name: `${target.user}@${target.host}`,
+    group: "",
+    host: target.host,
+    port: target.port,
+    user: target.user,
+    kind: "ssh",
+  };
+  store.adhocSessions.push(meta);
+  openSession(meta);
+  return meta;
+}
+
+/**
  * 切换某个会话的终端字符集。
  *
  * SSH 会话写回 `sessions.json` —— 连老系统时改一次，下次不用再改；
@@ -220,6 +304,7 @@ export function setTabSession(id: string, sessionId: string, banner: string) {
     store.conn.sessionId = sessionId;
     store.conn.banner = banner;
   }
+  rememberRecent(id);
   pushLog("info", "连接", `${sessionName(id)} 已连接${banner ? ` · ${banner}` : ""}`);
 }
 
@@ -323,6 +408,8 @@ export function closeTab(id: string) {
   delete store.conns[id];
   // 本地终端的"会话"只活在内存里，标签关了就没有意义了
   store.localSessions = store.localSessions.filter((s) => s.id !== id);
+  // 快速连接的临时会话同理：不落盘，关标签即丢弃
+  store.adhocSessions = store.adhocSessions.filter((s) => s.id !== id);
 
   const wasActive = store.activeTab === id;
   store.tabs.splice(i, 1);

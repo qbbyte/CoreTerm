@@ -297,6 +297,40 @@ export function writeLogs(list: PersistedLog[]) {
   }
 }
 
+// ---------------------------------------------------------------- 最近连接
+
+const KEY_RECENT = "coreterm.recent";
+/** 最近连接最多记这么多台：再多也没人会从主机库里往下翻 */
+export const RECENT_LIMIT = 12;
+
+/**
+ * 最近连接过的会话 id，按时间倒序。
+ *
+ * 只存 id 不存主机信息：会话改名、改地址后列表仍是最新的，删掉的会话在
+ * `loadSessions()` 之后会被过滤掉，不会留下一条点不开的记录。
+ */
+export function readRecent(): string[] {
+  try {
+    const raw = localStorage.getItem(KEY_RECENT);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((v): v is string => typeof v === "string" && v !== "")
+      .slice(0, RECENT_LIMIT);
+  } catch {
+    return [];
+  }
+}
+
+export function writeRecent(list: string[]) {
+  try {
+    localStorage.setItem(KEY_RECENT, JSON.stringify(list.slice(0, RECENT_LIMIT)));
+  } catch {
+    // 忽略
+  }
+}
+
 // ---------------------------------------------------------------- 工作区
 
 const KEY_WORKSPACE = "coreterm.workspace";

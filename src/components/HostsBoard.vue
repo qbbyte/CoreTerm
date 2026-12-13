@@ -11,6 +11,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Star,
   Trash2,
   FileDown,
   Search,
@@ -21,6 +22,7 @@ import {
   ListTree,
   Terminal,
   X,
+  Zap,
 } from "lucide-vue-next";
 
 import OsIcon from "./common/OsIcon.vue";
@@ -35,10 +37,12 @@ import {
   moveGroup,
   openSession,
   probeOs,
+  quickConnect,
   regroupSessions,
   renameGroup,
   reorderGroup,
   store,
+  toggleStar,
 } from "../store";
 import {
   assignPlan,
@@ -52,8 +56,31 @@ import {
 import type { SessionMeta } from "../types";
 
 const q = ref("");
-/** `*` 全部；`""` 未分组；其余是分组完整路径（含子树） */
+/** `*` 全部；`""` 未分组；其余是分组完整路径（含子树）；`__recent__` 是最近连接的伪分组 */
 const filter = ref("*");
+const RECENT_FILTER = "__recent__";
+
+// ------------------------------------------------------------ 快速连接
+const quick = ref("");
+const quickErr = ref("");
+const quickEl = ref<HTMLInputElement | null>(null);
+
+watch(quick, () => {
+  quickErr.value = "";
+});
+
+/** 回车即连：已有同一台机器就打开已有会话，否则开一个临时标签 */
+async function doQuick() {
+  if (!quick.value.trim()) return;
+  const r = await quickConnect(quick.value);
+  if (!r.ok) {
+    quickErr.value = r.error ?? "地址格式不对";
+    return;
+  }
+  quick.value = "";
+  quickErr.value = "";
+  quickEl.value?.blur();
+}
 
 /** 搜索框：Ctrl+Shift+F 从终端或别的页面跳过来时聚焦并全选 */
 const searchEl = ref<HTMLInputElement | null>(null);
@@ -82,6 +109,19 @@ function stateOf(s: SessionMeta) {
 // ------------------------------------------------------------ 分组树
 /** 树 = 会话推导出来的层级 + 用户手动建的空目录；顺序还会叠一份手动排序 */
 const tree = computed(() => groupTree(store.sessions, store.emptyGroups, store.groupOrder));
+
+/** 最近连接：只保留仍存在的会话，删掉的自动从列表里消失 */
+const recentSessions = computed(() =>
+  store.ui.recent
+    .map((id) => store.sessions.find((s) => s.id === id))
+    .filter((s): s is SessionMeta => !!s)
+);
+/** 会话 id → 最近一次连接的名次，越小越近 */
+const recentRank = computed(() => {
+  const m = new Map<string, number>();
+  store.ui.recent.forEach((id, i) => m.set(id, i));
+  return m;
+});
 
 /** 收起的目录路径；空集合就是全展开 */
 const collapsed = ref<Set<string>>(new Set());
@@ -115,10 +155,15 @@ function pick(path: string) {
 
 // 选中的目录被删空（最后一台主机移走后）就退回「全部」，不留空表
 watch(tree, (nodes) => {
-  if (filter.value === "*") return;
+  if (filter.value === "*" || filter.value === RECENT_FILTER) return;
   const alive = (list: GroupNode[]): boolean =>
     list.some((n) => n.path === filter.value || alive(n.children));
   if (!alive(nodes)) filter.value = "*";
+});
+
+// 最近连接清空（会话全被删了）时，「最近连接」这个筛选项也没了，退回全部
+watch(recentSessions, (list) => {
+  if (!list.length && filter.value === RECENT_FILTER) filter.value = "*";
 });
 
 // ------------------------------------------------------- 移动（拖拽）
@@ -262,8 +307,12 @@ function commitCreate() {
 
 const rows = computed(() => {
   const kw = q.value.trim().toLowerCase();
-  return store.sessions.filter((s) => {
-    if (filter.value !== "*" && !underGroup(s.group ?? "", filter.value)) return false;
+  const list = store.sessions.filter((s) => {
+    if (filter.value === RECENT_FILTER) {
+      if (!recentRank.value.has(s.id)) return false;
+    } else if (filter.value !== "*" && !underGroup(s.group ?? "", filter.value)) {
+      return false;
+    }
     if (!kw) return true;
     return (
       s.name.toLowerCase().includes(kw) ||
@@ -274,6 +323,14 @@ const rows = computed(() => {
       (s.osDistro ?? "").toLowerCase().includes(kw)
     );
   });
+  // 「最近连接」按最近一次连接的顺序排，其余视图星标压在最前；
+  // Array.sort 是稳定的，同组内仍保持会话表里的原顺序
+  if (filter.value === RECENT_FILTER) {
+    return [...list].sort(
+      (a, b) => (recentRank.value.get(a.id) ?? 0) - (recentRank.value.get(b.id) ?? 0)
+    );
+  }
+  return [...list].sort((a, b) => Number(!!b.starred) - Number(!!a.starred));
 });
 
 /**
@@ -296,6 +353,7 @@ watch([q, filter], () => {
 /** 顶栏那句「在哪个目录里」，多级路径下必须显式说清楚 */
 const filterLabel = computed(() => {
   if (filter.value === "*") return "全部主机";
+  if (filter.value === RECENT_FILTER) return "最近连接";
   if (filter.value === "") return "未分组";
   return filter.value;
 });
@@ -425,6 +483,20 @@ async function probeNow(s: SessionMeta) {
           @keydown.esc="q = ''"
         />
       </label>
+      <!-- 快速连接：输入 user@host[:port] 回车，已有会话直接打开，否则开临时标签 -->
+      <label class="quick-wrap" :class="{ 'quick-bad': !!quickErr }">
+        <Zap :size="12" :stroke-width="1.6" class="quick-icon" />
+        <input
+          ref="quickEl"
+          v-model="quick"
+          class="quick"
+          placeholder="user@host 回车直连"
+          spellcheck="false"
+          @keydown.enter="doQuick"
+          @keydown.esc="quick = ''"
+        />
+        <span v-if="quickErr" class="quick-err">{{ quickErr }}</span>
+      </label>
       <span class="grow"></span>
       <button class="btn-line" @click="localOpen = true">
         <Terminal :size="13" :stroke-width="1.5" />
@@ -458,6 +530,17 @@ async function probeNow(s: SessionMeta) {
         >
           <span class="tname">全部主机</span>
           <span class="tcount tabular">{{ store.sessions.length }}</span>
+        </div>
+        <!-- 最近连接：不写进目录树，取的是成功连接时记录的顺序 -->
+        <div
+          v-if="recentSessions.length"
+          class="tnode recent"
+          :class="{ on: filter === RECENT_FILTER }"
+          @click="filter = filter === RECENT_FILTER ? '*' : RECENT_FILTER"
+        >
+          <span class="tchev off"></span>
+          <span class="tname">最近连接</span>
+          <span class="tcount tabular">{{ recentSessions.length }}</span>
         </div>
         <!-- 新建目录：就地输入，回车建出来并选中；名字带 / 可一次建多层 -->
         <div v-if="creating" class="tnode">
@@ -583,7 +666,16 @@ async function probeNow(s: SessionMeta) {
                   <OsIcon :os="s.os" :distro="s.osDistro" :name="s.osName" :size="15" />
                 </span>
                 <span class="cell-main">
-                  <b class="name ellipsis">{{ s.name }}</b>
+                  <span class="name-line">
+                    <Star
+                      v-if="s.starred"
+                      class="name-star"
+                      :size="10"
+                      :stroke-width="1.6"
+                      fill="currentColor"
+                    />
+                    <b class="name ellipsis">{{ s.name }}</b>
+                  </span>
                   <span class="sub ellipsis">{{ s.user }}@{{ s.host }}</span>
                 </span>
                 <span class="cell-addr tabular">{{ s.host }}<template v-if="s.port !== 22">:{{ s.port }}</template></span>
@@ -602,6 +694,14 @@ async function probeNow(s: SessionMeta) {
                   {{ stateOf(s).text }}
                 </span>
                 <span class="acts">
+                  <button
+                    class="mini"
+                    :class="{ 'star-on': s.starred }"
+                    :title="s.starred ? '取消星标' : '星标置顶'"
+                    @click.stop="toggleStar(s.id)"
+                  >
+                    <Star :size="11" :stroke-width="1.5" :fill="s.starred ? 'currentColor' : 'none'" />
+                  </button>
                   <button
                     v-if="liveId(s)"
                     class="mini"
@@ -693,6 +793,60 @@ async function probeNow(s: SessionMeta) {
 }
 .search::placeholder {
   color: var(--c-text-tertiary);
+}
+
+/* 快速连接：和搜索框同一套外形，但只收 user@host，回车即走 */
+.quick-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 210px;
+  min-width: 150px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--c-border-subtle);
+  border-radius: var(--r-sm);
+  background: var(--c-bg-subtle);
+}
+.quick-wrap:focus-within {
+  border-color: var(--c-accent);
+  background: var(--c-bg-surface);
+}
+.quick-wrap.quick-bad {
+  border-color: var(--c-danger);
+}
+.quick-icon {
+  flex: 0 0 auto;
+  color: var(--c-text-tertiary);
+}
+.quick-wrap:focus-within .quick-icon {
+  color: var(--c-accent);
+}
+.quick {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-size: var(--fs-12);
+}
+.quick::placeholder {
+  color: var(--c-text-tertiary);
+}
+/* 报错浮在工具栏下方：不挤布局，也不会把搜索框顶歪 */
+.quick-err {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 20;
+  padding: 4px 8px;
+  border: 1px solid var(--c-danger);
+  border-radius: var(--r-sm);
+  background: var(--c-bg-surface);
+  color: var(--c-danger);
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .btn-line,
@@ -787,6 +941,10 @@ async function probeNow(s: SessionMeta) {
 .tnode.all {
   margin-bottom: 3px;
   font-weight: 500;
+}
+/* 最近连接是伪分组：和真目录隔开一档，点它只筛列表 */
+.tnode.recent {
+  margin-bottom: 5px;
 }
 /* 树顶那一行：标题 + 新建目录，压在「全部主机」上方 */
 .thead {
@@ -1029,6 +1187,21 @@ async function probeNow(s: SessionMeta) {
   font-weight: 500;
   color: var(--c-text-primary);
 }
+/* 名字行：星标固定在文字前，名字本体的省略号仍要生效 */
+.name-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.name-line .name {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.name-star {
+  flex: 0 0 auto;
+  color: var(--c-warning);
+}
 .sub {
   font-size: var(--fs-11);
   color: var(--c-text-tertiary);
@@ -1099,6 +1272,11 @@ async function probeNow(s: SessionMeta) {
 .mini:hover {
   background: var(--c-bg-sunken);
   color: var(--c-text-primary);
+}
+/* 已星标：常态就是暖色，悬停时不被通用规则改回主文字色 */
+.mini.star-on,
+.mini.star-on:hover {
+  color: var(--c-warning);
 }
 
 /* 识别中：图标原地转，宽度不变，行不会抖 */
