@@ -211,7 +211,7 @@ async function clearCreds() {
       <span class="sico">
         <KeyRound :size="12" :stroke-width="1.5" />
       </span>
-      <span class="slabel">已保存的密码</span>
+      <span class="slabel">已保存的凭据</span>
       <span class="sval tabular">{{ savedCount }} 个会话</span>
     </div>
 
@@ -224,9 +224,9 @@ async function clearCreds() {
   </div>
 
   <p class="note">
-    密码默认不落盘，每次连接时输入。勾选过「记住密码」的会话存放在系统凭据库
-    （Windows 凭据管理器 / macOS 钥匙串 / Linux Secret Service），按当前登录用户加密，
-    不写进应用自己的文件。
+    密码与私钥口令默认不落盘，每次连接时输入。勾选过「记住密码」或「记住口令」的会存放
+    在系统凭据库（Windows 凭据管理器 / macOS 钥匙串 / Linux Secret Service），按当前
+    登录用户加密，不写进应用自己的文件；口令按私钥路径存，一把密钥在多个会话里共用一条。
   </p>
 
   <div class="sec">会话包</div>
