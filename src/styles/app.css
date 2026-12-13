@@ -301,6 +301,26 @@ body.is-row-resizing * {
   color: var(--c-text-secondary);
 }
 
+/* 自动会话日志：正在写盘时留个红点。文件会一直长大，用户该知道自己开着录制 */
+.log-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  padding: 1px 5px 1px 4px;
+  border-radius: var(--r-xs);
+  background: var(--c-danger-soft);
+  font-size: 10px;
+  color: var(--c-danger);
+}
+.log-tag::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--c-danger);
+}
+
 .scroll-y {
   overflow-y: auto;
   overflow-x: hidden;

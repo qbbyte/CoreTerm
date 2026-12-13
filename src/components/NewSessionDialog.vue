@@ -39,6 +39,8 @@ const form = ref({
   savePassword: false,
   authType: "password" as "password" | "key" | "agent",
   keyPath: "",
+  /** 连上后是否自动记录终端输出；新建时跟随设置里的默认值 */
+  autoLog: false,
   proxyKind: "direct" as ProxyKind,
   proxyHost: "",
   proxyPort: 1080,
@@ -127,6 +129,7 @@ watch(
         savePassword: false,
         authType: "password",
         keyPath: "",
+        autoLog: store.ui.autoLogDefault,
         proxyKind: "direct",
         proxyHost: "",
         proxyPort: 1080,
@@ -169,6 +172,8 @@ watch(
       savePassword: !!e.savePassword,
       authType: e.authType ?? "password",
       keyPath: e.keyPath ?? "",
+      // 没表过态的会话（老数据）按当前默认值展示，保存后才落成显式选择
+      autoLog: e.autoLog ?? store.ui.autoLogDefault,
       proxyKind: proxy?.kind === "socks5" ? "socks5" : proxy && proxy.kind !== "direct" ? "jump" : "direct",
       proxyHost: proxy?.kind === "socks5" ? proxy.host : "",
       proxyPort: proxy?.kind === "socks5" ? proxy.port : 1080,
@@ -203,6 +208,9 @@ async function submit() {
   err.value = "";
   const proxy = buildProxy();
   const payload: SessionMeta = {
+    // 表单里没有的字段（终端字符集、识别到的系统、连上自动开的转发规则）
+    // 要跟着旧配置带过来：后端的 upsert 是整条替换，漏一个就等于把它清空了
+    ...store.ui.editing,
     id: store.ui.editing?.id ?? crypto.randomUUID(),
     name: form.value.name,
     group: normalizeGroup(form.value.group),
@@ -212,6 +220,7 @@ async function submit() {
     savePassword: form.value.authType === "password" && form.value.savePassword,
     authType: form.value.authType,
     keyPath: form.value.authType === "key" ? form.value.keyPath.trim() : "",
+    autoLog: form.value.autoLog,
     proxy,
   };
   try {
@@ -476,6 +485,11 @@ async function submit() {
           <span>记住密码（存入系统凭据库，连接成功后写入）</span>
         </label>
 
+        <label class="check">
+          <input v-model="form.autoLog" type="checkbox" />
+          <span>自动记录终端输出（原始字节落盘，含颜色）</span>
+        </label>
+
         <p v-if="err" class="err">{{ err }}</p>
         <p class="note">
           <template v-if="form.authType === 'password'">
@@ -488,6 +502,7 @@ async function submit() {
           <template v-else>
             私钥和口令都由 agent 保管，应用里不留任何私钥副本。
           </template>
+          自动记录会把每次连接的终端输出写成 logs 目录下的一个文件，不自动清理。
         </p>
       </div>
 

@@ -6,19 +6,32 @@
 import { KeyRound } from "lucide-vue-next";
 import type { ConnectForm } from "./useConnection";
 
-defineProps<{
-  form: ConnectForm;
-  authType: "password" | "key" | "agent";
-  remember: boolean;
-  busy: boolean;
-  hidden: boolean;
-}>();
+withDefaults(
+  defineProps<{
+    form: ConnectForm;
+    authType: "password" | "key" | "agent";
+    remember: boolean;
+    busy: boolean;
+    hidden: boolean;
+    /** 本地终端：非空时只显示 shell 名与启动按钮，不出主机 / 密码输入框 */
+    localShell?: string;
+  }>(),
+  { localShell: "" }
+);
 
 const emit = defineEmits<{ connect: []; toggleRemember: [] }>();
 </script>
 
 <template>
   <div class="connect-bar" :class="{ 'connect-bar-hidden': hidden }">
+    <template v-if="localShell">
+      <span class="f f-agent">本机 · {{ localShell }}</span>
+      <span class="grow"></span>
+      <button class="btn-primary btn-tiny" :disabled="busy" @click="emit('connect')">
+        {{ busy ? "启动中…" : "启动" }}
+      </button>
+    </template>
+    <template v-else>
     <input v-model="form.user" class="f f-user" placeholder="用户名" spellcheck="false" />
     <span class="at">@</span>
     <input v-model="form.host" class="f f-host" placeholder="主机地址" spellcheck="false" />
@@ -60,5 +73,6 @@ const emit = defineEmits<{ connect: []; toggleRemember: [] }>();
     <button class="btn-primary btn-tiny" :disabled="busy" @click="emit('connect')">
       {{ busy ? "连接中…" : "连接" }}
     </button>
+    </template>
   </div>
 </template>

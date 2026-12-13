@@ -29,6 +29,7 @@ import {
   upsertSession,
 } from "../store";
 import { errText } from "../utils/error";
+import { normalizeEncoding } from "../utils/encoding";
 import { localWriteText } from "../api/local";
 import { ptyInput } from "../api/ssh";
 import { type ConnectForm, useConnection } from "./terminal/useConnection";
@@ -86,9 +87,11 @@ const form = ref<ConnectForm>({
 /** 是否记住本次密码（写入系统凭据库） */
 const remember = ref(false);
 
-const meta = computed<SessionMeta | undefined>(() =>
-  store.sessions.find((s) => s.id === (props.metaId ?? props.tabId))
-);
+const meta = computed<SessionMeta | undefined>(() => {
+  const id = props.metaId ?? props.tabId;
+  // 本地终端的会话只活在内存里（store.localSessions），不写进 sessions.json
+  return store.sessions.find((s) => s.id === id) ?? store.localSessions.find((s) => s.id === id);
+});
 
 /** 会话配的是私钥 / agent 就切到对应形态，否则走密码 */
 const authType = computed<"password" | "key" | "agent">(() => {
@@ -96,6 +99,12 @@ const authType = computed<"password" | "key" | "agent">(() => {
   if (t === "key" || t === "agent") return t;
   return "password";
 });
+
+/** 会话配的终端字符集；没配就是 UTF-8。改了立刻生效，不用重连 */
+const encoding = computed(() => normalizeEncoding(meta.value?.encoding));
+
+/** 正在记录的日志文件；空串表示这条会话没在记 */
+const logPath = computed(() => store.logs[sessionId.value] ?? "");
 
 // 连接逻辑先建：它的 onBeforeUnmount 要早于终端 dispose 注册，
 // 这样销毁时还能先断开、再往画布写"连接已关闭"
@@ -106,6 +115,7 @@ const { busy, pendingKey, mismatch, connect, disconnect, trustAndConnect, forget
     form,
     authType,
     meta,
+    encoding: () => encoding.value,
     remember,
     term,
     fit,
@@ -352,6 +362,7 @@ watch(
     <div class="panel-toolbar">
       <span class="panel-title">
         终端 · {{ meta?.name ?? "会话已删除" }}<span v-if="split" class="split-tag">分屏</span>
+        <span v-if="logPath" class="log-tag" :title="`正在记录终端输出：${logPath}`">录制中</span>
       </span>
       <span class="sep"></span>
       <button class="btn-ghost btn-tiny" :disabled="!sessionId" @click="disconnect">断开</button>
@@ -406,6 +417,7 @@ watch(
       :remember="remember"
       :busy="busy"
       :hidden="!!sessionId"
+      :local-shell="meta?.kind === 'local' ? (meta.name ?? '') : ''"
       @connect="connect()"
       @toggle-remember="toggleRemember"
     />
@@ -474,8 +486,8 @@ watch(
       @action="onMenuAction"
     />
 
-    <!-- 空状态：本标签尚未连接 -->
-    <TerminalEmptyState v-if="!sessionId" :has-meta="!!meta" />
+    <!-- 空状态：本标签尚未连接（本地终端启动中不显示，避免闪一句"去连接"） -->
+    <TerminalEmptyState v-if="!sessionId && meta?.kind !== 'local'" :has-meta="!!meta" />
 
     <!-- 首次连接 TOFU 确认 / 指纹变化阻断 -->
     <HostKeyDialogs

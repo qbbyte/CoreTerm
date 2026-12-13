@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use super::ssh::forward::ForwardRule;
 use super::ssh::ProxySpec;
-use crate::config::{APP_DIR, SESSIONS_FILE};
+use crate::config::{app_dir, SESSIONS_FILE};
 use crate::error::{AppError, AppResult};
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -44,23 +44,26 @@ pub struct SessionMeta {
     /// 远端系统全名（`Ubuntu 24.04.1 LTS`），用于悬浮提示。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os_name: Option<String>,
+    /// 终端字符集（WHATWG 标签，如 `utf-8` / `gbk` / `big5`）。
+    ///
+    /// 按会话存：连老系统时同一份字节要按 GBK / Big5 解，别的机器仍是 UTF-8。
+    /// 缺省（`None`）就是 UTF-8，不认识的标签由前端退回 UTF-8，这里只做规整。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<String>,
+    /// 连上后是否自动把终端输出记到文件。
+    ///
+    /// `None` 表示跟随设置里的默认值 —— 不能做成 `bool`：那样老会话读出来一律是
+    /// `false`，用户后来打开的全局默认对它们永远不生效。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_log: Option<bool>,
 }
 
 fn default_auth() -> String {
     "password".to_string()
 }
 
-fn base_dir() -> PathBuf {
-    std::env::var("APPDATA")
-        .ok()
-        .map(PathBuf::from)
-        .or_else(|| std::env::var("HOME").ok().map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(APP_DIR)
-}
-
 fn file_path() -> PathBuf {
-    base_dir().join(SESSIONS_FILE)
+    app_dir().join(SESSIONS_FILE)
 }
 
 fn read_all() -> AppResult<Vec<SessionMeta>> {
@@ -76,7 +79,7 @@ fn read_all() -> AppResult<Vec<SessionMeta>> {
 }
 
 fn write_all(list: &[SessionMeta]) -> AppResult<()> {
-    let dir = base_dir();
+    let dir = app_dir();
     fs::create_dir_all(&dir).map_err(|e| format!("创建配置目录失败：{e}"))?;
     let path = file_path();
     let tmp = path.with_extension("json.tmp");
@@ -99,6 +102,11 @@ pub(crate) fn upsert(meta: SessionMeta) -> AppResult<Vec<SessionMeta>> {
     meta.host = meta.host.trim().to_string();
     meta.user = meta.user.trim().to_string();
     meta.group = meta.group.trim().to_string();
+    // 字符集统一成小写标签；空串当作没设，别在文件里留个空字段
+    meta.encoding = meta
+        .encoding
+        .map(|e| e.trim().to_ascii_lowercase())
+        .filter(|e| !e.is_empty());
     strip_secrets(&mut meta);
 
     if meta.name.is_empty() {

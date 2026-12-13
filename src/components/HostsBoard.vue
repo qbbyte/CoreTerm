@@ -19,11 +19,13 @@ import {
   ChevronDown,
   FolderPlus,
   ListTree,
+  Terminal,
   X,
 } from "lucide-vue-next";
 
 import OsIcon from "./common/OsIcon.vue";
 import ConfirmDialog from "./common/ConfirmDialog.vue";
+import LocalTermDialog from "./LocalTermDialog.vue";
 import { brandTint, hasBrandGlyph } from "./common/osBadge";
 import { useVirtualList } from "../composables/useVirtualList";
 import {
@@ -346,6 +348,9 @@ function createNew() {
   store.ui.newSessionOpen = true;
 }
 
+/** 本地终端选择器：列表由后端探测，选中即开标签 */
+const localOpen = ref(false);
+
 function edit(s: SessionMeta) {
   store.ui.editing = { ...s };
   store.ui.newSessionOpen = true;
@@ -421,6 +426,10 @@ async function probeNow(s: SessionMeta) {
         />
       </label>
       <span class="grow"></span>
+      <button class="btn-line" @click="localOpen = true">
+        <Terminal :size="13" :stroke-width="1.5" />
+        本地终端
+      </button>
       <button class="btn-line" @click="store.ui.sshImportOpen = true">
         <FileDown :size="13" :stroke-width="1.5" />
         导入
@@ -630,6 +639,9 @@ async function probeNow(s: SessionMeta) {
       @confirm="runAsk"
       @cancel="ask = null"
     />
+
+    <!-- 本地终端：不写会话表，选一个 shell 就开标签 -->
+    <LocalTermDialog :open="localOpen" @close="localOpen = false" />
   </div>
 </template>
 

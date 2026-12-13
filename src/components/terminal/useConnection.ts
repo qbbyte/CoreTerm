@@ -9,15 +9,18 @@
  */
 
 import type { ComputedRef, Ref } from "vue";
-import { nextTick, onBeforeUnmount, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { listen } from "@tauri-apps/api/event";
 import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
 import {
   type SessionMeta,
+  attachSessionLog,
   clearTabSession,
+  consumeAutoConnect,
   loadCredential,
+  logNameFor,
   oneLineScript,
   openBookmarkedForwards,
   refreshForwards,
@@ -29,12 +32,15 @@ import {
   setTabSession,
   setTabStatus,
   startForward,
+  stopSessionLog,
   store,
   syncSftp,
 } from "../../store";
 import type { ErrorPayload, ProxyConfig } from "../../types";
-import { b64ToBytes } from "../../utils/bytes";
+import { b64ToBytes, makeDecoder } from "../../utils/bytes";
+import { encodingLabel } from "../../utils/encoding";
 import { forgetHost, ptyInput, sshConnect, sshDisconnect } from "../../api/ssh";
+import { localOpen } from "../../api/localterm";
 
 export interface ConnectForm {
   host: string;
@@ -74,6 +80,8 @@ export function useConnection(opts: {
   form: Ref<ConnectForm>;
   authType: ComputedRef<"password" | "key" | "agent">;
   meta: ComputedRef<SessionMeta | undefined>;
+  /** 会话配的终端字符集（WHATWG 标签）；返回空串按 UTF-8 处理 */
+  encoding: () => string;
   remember: Ref<boolean>;
   term: Ref<Terminal | null>;
   fit: Ref<FitAddon | null>;
@@ -86,6 +94,9 @@ export function useConnection(opts: {
   /** 上一次点「信任并连接」带出去的指纹，用于识别"确认了却写不进去"的死循环 */
   const lastTriedFp = ref("");
 
+  /** 本地终端：没有远端、没有主机密钥，连上就是起一个本机 shell */
+  const isLocal = computed(() => opts.meta.value?.kind === "local");
+
   let retryCount = 0;
   let retryTimer: number | null = null;
   /** 用户主动断开或组件已卸载：此时绝不再自动重连 */
@@ -93,8 +104,21 @@ export function useConnection(opts: {
   let unmounted = false;
   let unlistenData: UnlistenFn | null = null;
   let unlistenExit: UnlistenFn | null = null;
-  // 有状态增量解码：跨包截断的多字节 UTF-8 字符不会乱码
-  const decoder = new TextDecoder("utf-8", { fatal: false });
+  // 有状态增量解码：跨包截断的多字节字符不会乱码。
+  // 编码是会话级配置（老系统常见 GBK / Big5），这里必须用 let ——
+  // 切换编码时整体换一个解码器，闭包里读的是最新那个。
+  let decoder = makeDecoder(opts.encoding() || "utf-8");
+
+  // 切换编码立刻生效：换一个解码器即可。已经画到屏幕上的字符不重排
+  //（xterm 的缓冲里存的是字符，没有"重新编码"这回事），从下一个字节起按新表解；
+  // 顺手在终端里留一行灰字，免得用户对着没变化的乱码怀疑没生效。
+  watch(opts.encoding, (enc) => {
+    decoder = makeDecoder(enc || "utf-8");
+    if (!opts.sessionId.value) return;
+    opts.term.value?.writeln(
+      `\r\n\x1b[90m[终端编码已切换为 ${encodingLabel(enc)}，往后的输出按新编码解码]\x1b[0m`
+    );
+  });
 
   function clearRetryTimer() {
     if (retryTimer !== null) {
@@ -134,6 +158,8 @@ export function useConnection(opts: {
   async function initSessionEvents() {
     unlistenData?.();
     unlistenExit?.();
+    // 新连接从一个干净的解码器开始：上一个会话留下的半截多字节字符不带到这一条里
+    decoder = makeDecoder(opts.encoding() || "utf-8");
 
     unlistenData = await listen<{ id: string; data: string }>("pty:data", (e) => {
       if (e.payload.id !== opts.sessionId.value) return;
@@ -144,15 +170,20 @@ export function useConnection(opts: {
       const deadId = opts.sessionId.value;
       opts.sessionId.value = "";
       clearTabSession(opts.tabId);
+      // 会话没了，日志也到此为止：Rust 侧在 pty:exit 上已经封口，
+      // 这里清掉界面上的「录制中」标记
+      stopSessionLog(deadId);
       // 通道关闭后 Rust 侧不会自己摘会话，这里补一刀：
       // 顺带把该会话的端口转发停掉，不然本地端口会一直被占着
       resetSftp();
       resetSysmon();
-      void sshDisconnect(deadId).catch(() => {});
+      if (!isLocal.value) void sshDisconnect(deadId).catch(() => {});
       if (unmounted || manualClose) {
         opts.term.value?.writeln("\r\n\x1b[90m[连接已关闭]\x1b[0m");
         return;
       }
+      // 本地 shell 敲 `exit` 是自己结束，不是网络抖动：再起一个空 shell 只会莫名其妙
+      if (isLocal.value) return;
       // 非用户主动断开（网络抖动、服务器踢人、超时）才走自动重连
       scheduleRetry("连接已断开");
     });
@@ -190,8 +221,60 @@ export function useConnection(opts: {
     return saved ? { ...base, password: saved } : base;
   }
 
+  /** 连接前按容器算出真实行列：后端按这个尺寸建 PTY，vim / htop 首屏不会闪 */
+  function measurePty() {
+    try {
+      opts.fit.value?.fit();
+      const dim = opts.fit.value?.proposeDimensions();
+      return {
+        cols: dim?.cols ?? opts.term.value?.cols ?? 0,
+        rows: dim?.rows ?? opts.term.value?.rows ?? 0,
+      };
+    } catch {
+      // 容器尚不可测时交给后端缺省值
+      return { cols: 0, rows: 0 };
+    }
+  }
+
+  /** 本地终端：起一个本机 shell，之后的输入输出与 SSH 走完全同一条通道 */
+  async function connectLocal() {
+    busy.value = true;
+    manualClose = false;
+    opts.errMsg.value = "";
+    setTabStatus(opts.tabId, "connecting");
+    const { cols, rows } = measurePty();
+    try {
+      const res = await localOpen({
+        shell: opts.meta.value?.localShell ?? "",
+        cols: cols || undefined,
+        rows: rows || undefined,
+        logName: logNameFor(opts.meta.value),
+      });
+      opts.sessionId.value = res.sessionId;
+      setTabSession(opts.tabId, res.sessionId, res.shell);
+      attachSessionLog(res.sessionId, res.logPath, opts.meta.value);
+      retryCount = 0;
+      clearRetryTimer();
+      await initSessionEvents();
+      await nextTick();
+      if (opts.active()) {
+        opts.fit.value?.fit();
+        opts.term.value?.focus();
+      }
+    } catch (e) {
+      setTabStatus(opts.tabId, "error");
+      opts.errMsg.value = (e as { message?: string })?.message ?? String(e);
+    } finally {
+      busy.value = false;
+    }
+  }
+
   async function connect(acceptFingerprint?: string, connOpts?: { auto?: boolean }) {
     if (busy.value) return;
+    if (isLocal.value) {
+      await connectLocal();
+      return;
+    }
     const form = opts.form.value;
     if (!form.host.trim()) {
       opts.errMsg.value = "请填写主机地址";
@@ -216,16 +299,7 @@ export function useConnection(opts: {
 
     // 连接前先按容器算出真实行列，随首包 PTY 申请一起下发，
     // 避免后端先按 32 行建 PTY、fit 完再 resize 造成 vim/htop 首屏闪一下
-    let cols = 0;
-    let rows = 0;
-    try {
-      opts.fit.value?.fit();
-      const dim = opts.fit.value?.proposeDimensions();
-      cols = dim?.cols ?? opts.term.value?.cols ?? 0;
-      rows = dim?.rows ?? opts.term.value?.rows ?? 0;
-    } catch {
-      // 容器尚不可测时交给后端缺省值
-    }
+    const { cols, rows } = measurePty();
 
     try {
       const proxy = await resolveProxy();
@@ -242,9 +316,15 @@ export function useConnection(opts: {
         cols: cols || undefined,
         rows: rows || undefined,
         proxy,
+        // 认证提问（OTP / 2FA）要弹回这个标签，多标签并行连接时不会串台
+        clientId: opts.tabId,
+        // 日志文件由后端在申请 PTY 时一起开好，登录 banner 与首个提示符不会漏
+        logName: logNameFor(opts.meta.value),
       });
       opts.sessionId.value = res.session_id;
       setTabSession(opts.tabId, res.session_id, res.banner);
+      // 每条连接一份新日志：文件名带时间戳，重连不会覆盖上一次的文件
+      attachSessionLog(res.session_id, res.log_path, opts.meta.value);
       // 连上就清零计数，下次断线重新给满 3 次机会
       retryCount = 0;
       manualClose = false;
@@ -375,17 +455,44 @@ export function useConnection(opts: {
     clearRetryTimer();
     retryCount = 0;
     sshDisconnect(sid).catch(() => {});
+    stopSessionLog(sid);
     opts.sessionId.value = "";
     clearTabSession(opts.tabId);
     opts.term.value?.writeln("\r\n\x1b[90m[连接已关闭]\x1b[0m");
   }
+
+  onMounted(async () => {
+    // 等一拍再连：终端实例与容器尺寸都在同一轮 mounted 里建，早连只能拿到默认 120x32。
+    await nextTick();
+    // 本地终端没有地址与凭据，打开标签就该直接可用，不必再点一次「连接」。
+    if (isLocal.value) {
+      await connect();
+      return;
+    }
+    // 工作区恢复出来的标签自动连一次。要不要连、能不能连在恢复那一侧就判过了
+    //（只放行 agent / 有私钥 / 记得住密码的会话），这里只负责取许可并补密码。
+    if (!consumeAutoConnect(opts.tabId)) return;
+    if (opts.authType.value === "password" && !opts.form.value.password && opts.meta.value) {
+      const saved = await loadCredential(opts.meta.value).catch(() => null);
+      if (saved) opts.form.value.password = saved;
+    }
+    if (opts.authType.value === "password" && !opts.form.value.password) {
+      // 凭据库里的密码被清了：别硬连成一次认证失败，直接告诉用户该做什么
+      opts.errMsg.value = "已恢复标签，但密码不在凭据库，点「连接」重新输入";
+      return;
+    }
+    await connect();
+  });
 
   onBeforeUnmount(() => {
     // 组件销毁（关标签 / 删会话）时兜底断连，避免连接泄漏
     unmounted = true;
     clearRetryTimer();
     const sid = opts.sessionId.value;
-    if (sid) sshDisconnect(sid).catch(() => {});
+    if (sid) {
+      sshDisconnect(sid).catch(() => {});
+      stopSessionLog(sid);
+    }
     unlistenData?.();
     unlistenExit?.();
     opts.sessionId.value = "";
