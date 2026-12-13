@@ -6,14 +6,18 @@
  * 所以进入页面时现取一次；取不到就显示「不可用」而不是留空。
  */
 
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { getVersion } from "@tauri-apps/api/app";
+import type { Update } from "@tauri-apps/plugin-updater";
 import {
   Check,
   Copy,
   Download,
   FileKey2,
   FileText,
+  Info,
   KeyRound,
+  RefreshCw,
   ScrollText,
   Trash2,
   Upload,
@@ -22,6 +26,8 @@ import { clearAllCredentials, setAutoLogDefault, store } from "../../store";
 import { sessionsPath as sessionsPathApi } from "../../api/session";
 import { knownHostsPath } from "../../api/ssh";
 import { sessionLogsDir } from "../../api/sessionlog";
+import { checkForUpdate, discardUpdate, installUpdate } from "../../api/updater";
+import { errText } from "../../utils/error";
 
 const sessionsPath = ref("—");
 const knownPath = ref("—");
@@ -48,6 +54,69 @@ onMounted(async () => {
     logsPath.value = "不可用";
   }
 });
+
+// ---------------------------------------------------------------- 关于 / 更新
+const version = ref("0.1.0");
+type UpdState = "idle" | "checking" | "latest" | "available" | "downloading" | "done" | "error";
+const updState = ref<UpdState>("idle");
+const updText = ref("");
+const updVersion = ref("");
+/** 检查结果持有 Rust 侧资源：装了或重新检查前要显式释放 */
+let pendingUpdate: Update | null = null;
+
+onMounted(async () => {
+  version.value = await getVersion().catch(() => "0.1.0");
+});
+
+// 切走设置页会卸载本组件：没安装的检查结果要释放，否则 Rust 侧资源一直挂着
+onBeforeUnmount(() => {
+  if (pendingUpdate) void discardUpdate(pendingUpdate);
+});
+
+async function checkNow() {
+  if (updState.value === "checking" || updState.value === "downloading") return;
+  if (pendingUpdate) {
+    await discardUpdate(pendingUpdate);
+    pendingUpdate = null;
+  }
+  updState.value = "checking";
+  updText.value = "正在检查…";
+  try {
+    const { update } = await checkForUpdate();
+    if (!update) {
+      updState.value = "latest";
+      updText.value = "已是最新版本";
+      return;
+    }
+    pendingUpdate = update;
+    updVersion.value = update.version;
+    updState.value = "available";
+    updText.value = `发现新版本 ${update.version}`;
+  } catch (e) {
+    updState.value = "error";
+    updText.value = errText(e, "检查更新失败");
+  }
+}
+
+async function installNow() {
+  const u = pendingUpdate;
+  if (!u) return;
+  updState.value = "downloading";
+  updText.value = "正在下载…";
+  try {
+    await installUpdate(u, ({ downloaded, total }) => {
+      updText.value = total
+        ? `正在下载 ${Math.min(100, Math.round((downloaded / total) * 100))}%`
+        : "正在下载…";
+    });
+    pendingUpdate = null;
+    updState.value = "done";
+    updText.value = "已安装，重启 CoreTerm 后生效";
+  } catch (e) {
+    updState.value = "error";
+    updText.value = errText(e, "安装更新失败");
+  }
+}
 
 async function copy(label: string, text: string) {
   try {
@@ -182,5 +251,40 @@ async function clearCreds() {
     <FileKey2 :size="11" :stroke-width="1.6" class="note-ico" />
     AES-256-GCM 加密，密钥由口令经 PBKDF2-SHA256（21 万轮）派生。分组结构原样保留，
     可选连密码一起带走；口令丢了打不开，这是有意的。
+  </p>
+
+  <div class="sec">关于</div>
+  <div class="card">
+    <div class="srow">
+      <span class="sico">
+        <Info :size="12" :stroke-width="1.5" />
+      </span>
+      <span class="slabel">CoreTerm</span>
+      <span class="sval tabular">v{{ version }}</span>
+    </div>
+    <button
+      class="srow"
+      :disabled="updState === 'checking' || updState === 'downloading'"
+      @click="checkNow"
+    >
+      <span class="sico">
+        <RefreshCw :size="12" :stroke-width="1.5" />
+      </span>
+      <span class="slabel">{{ updState === "checking" ? "正在检查…" : "检查更新" }}</span>
+      <span class="sval">{{ updText }}</span>
+    </button>
+    <button v-if="updState === 'available'" class="srow" @click="installNow">
+      <span class="sico">
+        <Download :size="12" :stroke-width="1.5" />
+      </span>
+      <span class="slabel">下载并安装 {{ updVersion }}</span>
+      <span class="sval">装完重启生效</span>
+    </button>
+  </div>
+
+  <p class="note">
+    <Info :size="11" :stroke-width="1.6" class="note-ico" />
+    更新包从 GitHub Releases 的 latest.json 读取。签名公钥与发布流程尚未配置时，
+    检查会直接失败并显示原因，不会假装「已是最新」。
   </p>
 </template>

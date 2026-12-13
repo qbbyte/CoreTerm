@@ -29,6 +29,8 @@ uuid = { version = "1", features = ["v4"] }
 russh-sftp = "4.0.0"
 tauri-plugin-dialog = "2.0.0-rc.8"
 tauri-plugin-clipboard-manager = "2"
+# 自动更新：检查 latest.json、下载并安装新版本
+tauri-plugin-updater = "2"
 # 终端里点 URL 交给系统浏览器：Tauri webview 里 window.open 无效
 tauri-plugin-opener = "2"
 keyring = { version = "3.6.3", features = ["windows-native"] }
