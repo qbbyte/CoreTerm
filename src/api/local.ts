@@ -4,12 +4,10 @@ import { invoke } from "@tauri-apps/api/core";
 
 import type { LocalEntry, LocalFileInfo } from "../types";
 
-export const localStat = (paths: string[]) =>
-  invoke<LocalFileInfo[]>("local_stat", { paths });
+export const localStat = (paths: string[]) => invoke<LocalFileInfo[]>("local_stat", { paths });
 
 /** 列出本地目录，供 SFTP 双栏的「本机」侧浏览。 */
-export const localListDir = (path: string) =>
-  invoke<LocalEntry[]>("local_list_dir", { path });
+export const localListDir = (path: string) => invoke<LocalEntry[]>("local_list_dir", { path });
 
 /** 导出终端日志：路径来自系统保存对话框，必须是绝对路径。 */
 export const localWriteText = (path: string, text: string) =>

@@ -12,7 +12,15 @@
  * 各 composable 只拿 ref，避免互相 import 形成环。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { Download, History as HistoryIcon, Moon, PanelsTopLeft, Search, Sun, X } from "lucide-vue-next";
+import {
+  Download,
+  History as HistoryIcon,
+  Moon,
+  PanelsTopLeft,
+  Search,
+  Sun,
+  X,
+} from "lucide-vue-next";
 import { save } from "@tauri-apps/plugin-dialog";
 import type { SearchAddon } from "@xterm/addon-search";
 import type { FitAddon } from "@xterm/addon-fit";
@@ -39,10 +47,7 @@ import { ptyInput } from "../api/ssh";
 import { type ConnectForm, useConnection } from "./terminal/useConnection";
 import { useTerminalDrop } from "./terminal/useTerminalDrop";
 import { useTerminalInstance } from "./terminal/useTerminalInstance";
-import {
-  type MenuAction,
-  useTerminalMenu,
-} from "./terminal/useTerminalMenu";
+import { type MenuAction, useTerminalMenu } from "./terminal/useTerminalMenu";
 import { useTerminalSearch } from "./terminal/useTerminalSearch";
 import { useTerminalSuggest } from "./terminal/useTerminalSuggest";
 import TerminalConnectBar from "./terminal/TerminalConnectBar.vue";
@@ -172,9 +177,7 @@ const {
   sessionId: () => sessionId.value,
 });
 
-const suggestFont = computed(
-  () => `"${store.ui.termFont.family}",Consolas,ui-monospace,monospace`
-);
+const suggestFont = computed(() => `"${store.ui.termFont.family}",Consolas,ui-monospace,monospace`);
 
 /** 当前候选的说明：右下角淡字，只在联想出现时挂上去 */
 const suggestNote = computed(() => (suffix.value ? explain(suggestCurrent.value) : ""));
@@ -300,11 +303,7 @@ async function exportLog() {
     return;
   }
 
-  const stamp = new Date()
-    .toISOString()
-    .replace(/[-:]/g, "")
-    .replace("T", "-")
-    .slice(0, 15);
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
   exporting.value = true;
   try {
     const path = await save({
@@ -520,12 +519,9 @@ watch(
         :index="suggestIndex"
       />
       <!-- 说明贴在右下角：绝对定位，不参与布局，不会让终端重新 fit -->
-      <span
-        v-if="suggestNote"
-        class="suggest-note"
-        :class="{ 'is-dark': isDark }"
-        >{{ suggestNote }}</span
-      >
+      <span v-if="suggestNote" class="suggest-note" :class="{ 'is-dark': isDark }">{{
+        suggestNote
+      }}</span>
     </div>
 
     <!-- 拖文件到终端：松手把本地绝对路径粘到提示符后 -->

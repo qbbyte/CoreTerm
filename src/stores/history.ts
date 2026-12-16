@@ -71,10 +71,7 @@ function isBare(cmd: string) {
  * `docker ps -a` 时，只补一个 `cker` 毫无信息量，先把整条命令端上来；
  * 其余保持"最近用过的在前"。
  */
-export function matchSuggestions(
-  history: readonly string[],
-  line: string
-): string[] {
+export function matchSuggestions(history: readonly string[], line: string): string[] {
   if (line.length < 2) return [];
   if (line !== line.trimStart()) return [];
   if (line.endsWith(" ")) return [];

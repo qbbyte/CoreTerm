@@ -41,8 +41,7 @@ function open(e: { path: string; dir: boolean }) {
 watch(
   () => store.sftp.localSelected,
   (v) => {
-    const same =
-      v.length === sel.value.size && v.every((p) => sel.value.has(p));
+    const same = v.length === sel.value.size && v.every((p) => sel.value.has(p));
     if (!same) sel.value = new Set(v);
   }
 );
@@ -103,9 +102,7 @@ function up() {
         <span class="lsize tabular">{{ e.dir ? "—" : sizeText(e.size) }}</span>
       </div>
 
-      <p v-if="!entries.length && !store.sftp.localLoading" class="lempty">
-        空目录
-      </p>
+      <p v-if="!entries.length && !store.sftp.localLoading" class="lempty">空目录</p>
     </div>
 
     <div class="lfoot">

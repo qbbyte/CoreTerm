@@ -40,9 +40,7 @@ const tools = [
 /** 视图项：主机库 / 批量执行在有标签时也能进，回头再点终端切回来 */
 const viewOn = computed(() => (key: string) => store.ui.workView === key);
 
-const toolOn = computed(() => (key: string) =>
-  store.ui.toolOpen && store.ui.toolTab === key
-);
+const toolOn = computed(() => (key: string) => store.ui.toolOpen && store.ui.toolTab === key);
 
 function openView(key: "hosts" | "terminal" | "batch") {
   // 不在这里改写成别的视图：点哪个就停在哪个，高亮如实反映当前位置。

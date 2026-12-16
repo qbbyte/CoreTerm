@@ -59,7 +59,11 @@ watch(
       <span v-if="store.ports.source" class="src">来源 {{ store.ports.source }}</span>
       <span class="grow"></span>
 
-      <span v-if="showLimited" class="limited" title="普通用户只能看到自己名下进程，用 root 连接可看全">
+      <span
+        v-if="showLimited"
+        class="limited"
+        title="普通用户只能看到自己名下进程，用 root 连接可看全"
+      >
         进程名需 root
       </span>
 

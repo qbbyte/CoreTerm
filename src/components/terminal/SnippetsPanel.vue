@@ -75,7 +75,8 @@ function onNameEnter(e: KeyboardEvent) {
 
 function submit() {
   const command = draft.command.trim();
-  if (!command) return;  saveSnippet({
+  if (!command) return;
+  saveSnippet({
     id: draft.id || crypto.randomUUID(),
     name: draft.name.trim() || command.split(/\s+/)[0] || "命令",
     command,
@@ -125,7 +126,9 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
           <div class="sn-seg">
             <button :class="{ on: tab === 'saved' }" @click="tab = 'saved'">
               快捷命令
-              <span v-if="store.ui.snippets.length" class="sn-n">{{ store.ui.snippets.length }}</span>
+              <span v-if="store.ui.snippets.length" class="sn-n">{{
+                store.ui.snippets.length
+              }}</span>
             </button>
             <button :class="{ on: tab === 'recent' }" @click="tab = 'recent'">
               最近
@@ -136,12 +139,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
           </div>
           <label class="sn-search">
             <Search :size="12" :stroke-width="1.5" />
-            <input
-              v-model="q"
-              placeholder="搜索命令…"
-              spellcheck="false"
-              @keydown.stop
-            />
+            <input v-model="q" placeholder="搜索命令…" spellcheck="false" @keydown.stop />
           </label>
         </div>
 
@@ -151,7 +149,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
             <p v-if="!list.length && !editing" class="sn-empty">
               <template v-if="q">没有匹配的快捷命令。</template>
               <template v-else>
-                还没有快捷命令。把常敲的那几条（看日志、重启服务、`docker ps`）存进来，以后点一下就填好。
+                还没有快捷命令。把常敲的那几条（看日志、重启服务、`docker
+                ps`）存进来，以后点一下就填好。
               </template>
             </p>
 
@@ -253,7 +252,9 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
   -webkit-backdrop-filter: var(--glass-blur-strong);
   backdrop-filter: var(--glass-blur-strong);
   border-radius: var(--r-lg);
-  box-shadow: var(--rim-inset), 0 0 0 1px var(--glass-border),
+  box-shadow:
+    var(--rim-inset),
+    0 0 0 1px var(--glass-border),
     var(--shadow-float);
   overflow: hidden;
 }

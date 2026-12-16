@@ -9,13 +9,7 @@
 import { computed, onBeforeUnmount, ref } from "vue";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { ArrowDownToLine, Copy, FileText, FileWarning, LoaderCircle, X } from "lucide-vue-next";
-import {
-  closePreview,
-  fmtSize,
-  loadMorePreview,
-  pickAndDownloadPaths,
-  store,
-} from "../../store";
+import { closePreview, fmtSize, loadMorePreview, pickAndDownloadPaths, store } from "../../store";
 import ModalDialog from "../common/ModalDialog.vue";
 
 /** 自动继续加载的软上限，超过后交给用户手动触发 */
@@ -78,73 +72,65 @@ onBeforeUnmount(() => {
     no-context-menu
     @close="closePreview"
   >
-        <header class="pv-head">
-          <FileText :size="14" :stroke-width="1.5" />
-          <span class="pv-name">{{ pv?.name ?? "读取中…" }}</span>
-          <span v-if="pv" class="pv-size tabular">{{ fmtSize(pv.size) }}</span>
-          <span class="grow"></span>
-          <button class="pv-x" title="关闭（Esc）" @click="closePreview">
-            <X :size="14" :stroke-width="1.5" />
-          </button>
-        </header>
+    <header class="pv-head">
+      <FileText :size="14" :stroke-width="1.5" />
+      <span class="pv-name">{{ pv?.name ?? "读取中…" }}</span>
+      <span v-if="pv" class="pv-size tabular">{{ fmtSize(pv.size) }}</span>
+      <span class="grow"></span>
+      <button class="pv-x" title="关闭（Esc）" @click="closePreview">
+        <X :size="14" :stroke-width="1.5" />
+      </button>
+    </header>
 
-        <div v-if="store.sftp.previewLoading" class="pv-loading">
-          <LoaderCircle :size="16" :stroke-width="1.5" class="pv-spin" />
-          <span>读取中…</span>
-        </div>
+    <div v-if="store.sftp.previewLoading" class="pv-loading">
+      <LoaderCircle :size="16" :stroke-width="1.5" class="pv-spin" />
+      <span>读取中…</span>
+    </div>
 
-        <template v-else-if="pv">
-          <div class="pv-meta">
-            <span class="pv-path mono ellipsis">{{ pv.path }}</span>
-            <span class="pv-tag">
-              已加载 {{ fmtSize(pv.loaded) }}<template v-if="pv.size">
-                / {{ fmtSize(pv.size) }}</template
-              >
-            </span>
-            <span v-if="!pv.binary" class="pv-tag" title="后端探测的编码，整份文件统一按它解码">
-              {{ pv.encoding }}
-            </span>
-            <span v-if="pv.binary" class="pv-tag">二进制</span>
-            <span v-else-if="pv.eof" class="pv-tag">已到末尾</span>
-            <span v-else-if="!autoLoading" class="pv-tag warn">较大：需手动继续</span>
-          </div>
+    <template v-else-if="pv">
+      <div class="pv-meta">
+        <span class="pv-path mono ellipsis">{{ pv.path }}</span>
+        <span class="pv-tag">
+          已加载 {{ fmtSize(pv.loaded)
+          }}<template v-if="pv.size"> / {{ fmtSize(pv.size) }}</template>
+        </span>
+        <span v-if="!pv.binary" class="pv-tag" title="后端探测的编码，整份文件统一按它解码">
+          {{ pv.encoding }}
+        </span>
+        <span v-if="pv.binary" class="pv-tag">二进制</span>
+        <span v-else-if="pv.eof" class="pv-tag">已到末尾</span>
+        <span v-else-if="!autoLoading" class="pv-tag warn">较大：需手动继续</span>
+      </div>
 
-          <pre v-if="!pv.binary" ref="textRef" class="pv-text" @scroll="onScroll">{{
-            pv.text
-          }}</pre>
-          <div v-else class="pv-empty">
-            <FileWarning :size="22" :stroke-width="1.5" />
-            <p>这个文件不是纯文本，预览已跳过。</p>
-            <p class="pv-note">可以先下载到本地，再用合适的工具打开。</p>
-          </div>
-        </template>
+      <pre v-if="!pv.binary" ref="textRef" class="pv-text" @scroll="onScroll">{{ pv.text }}</pre>
+      <div v-else class="pv-empty">
+        <FileWarning :size="22" :stroke-width="1.5" />
+        <p>这个文件不是纯文本，预览已跳过。</p>
+        <p class="pv-note">可以先下载到本地，再用合适的工具打开。</p>
+      </div>
+    </template>
 
-        <footer class="pv-foot">
-          <button class="pv-btn" :disabled="!pv || pv.binary" @click="copyAll">
-            <Copy :size="12" :stroke-width="1.5" />
-            <span>{{ copied ? "已复制" : pv?.eof ? "复制全文" : "复制已加载" }}</span>
-          </button>
-          <button class="pv-btn" :disabled="!pv" @click="download">
-            <ArrowDownToLine :size="12" :stroke-width="1.5" />
-            <span>下载</span>
-          </button>
-          <button
-            v-if="pv && !pv.binary && !pv.eof"
-            class="pv-btn"
-            :disabled="pv.loadingMore"
-            @click="loadMorePreview"
-          >
-            <LoaderCircle
-              v-if="pv.loadingMore"
-              :size="12"
-              :stroke-width="1.5"
-              class="pv-spin"
-            />
-            <ArrowDownToLine v-else :size="12" :stroke-width="1.5" />
-            <span>{{ pv.loadingMore ? "加载中…" : "继续加载" }}</span>
-          </button>
-          <span class="grow"></span>
-          <button class="pv-btn primary" @click="closePreview">关闭</button>
-        </footer>
+    <footer class="pv-foot">
+      <button class="pv-btn" :disabled="!pv || pv.binary" @click="copyAll">
+        <Copy :size="12" :stroke-width="1.5" />
+        <span>{{ copied ? "已复制" : pv?.eof ? "复制全文" : "复制已加载" }}</span>
+      </button>
+      <button class="pv-btn" :disabled="!pv" @click="download">
+        <ArrowDownToLine :size="12" :stroke-width="1.5" />
+        <span>下载</span>
+      </button>
+      <button
+        v-if="pv && !pv.binary && !pv.eof"
+        class="pv-btn"
+        :disabled="pv.loadingMore"
+        @click="loadMorePreview"
+      >
+        <LoaderCircle v-if="pv.loadingMore" :size="12" :stroke-width="1.5" class="pv-spin" />
+        <ArrowDownToLine v-else :size="12" :stroke-width="1.5" />
+        <span>{{ pv.loadingMore ? "加载中…" : "继续加载" }}</span>
+      </button>
+      <span class="grow"></span>
+      <button class="pv-btn primary" @click="closePreview">关闭</button>
+    </footer>
   </ModalDialog>
 </template>

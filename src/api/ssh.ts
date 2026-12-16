@@ -8,17 +8,14 @@ import { invoke } from "@tauri-apps/api/core";
 
 import type { ConnectOptions, ConnectResult } from "../types";
 
-export const sshConnect = (opts: ConnectOptions) =>
-  invoke<ConnectResult>("ssh_connect", { opts });
+export const sshConnect = (opts: ConnectOptions) => invoke<ConnectResult>("ssh_connect", { opts });
 
-export const ptyInput = (id: string, data: string) =>
-  invoke<void>("pty_input", { id, data });
+export const ptyInput = (id: string, data: string) => invoke<void>("pty_input", { id, data });
 
 export const ptyResize = (id: string, cols: number, rows: number) =>
   invoke<void>("pty_resize", { id, cols, rows });
 
-export const sshDisconnect = (id: string) =>
-  invoke<void>("ssh_disconnect", { id });
+export const sshDisconnect = (id: string) => invoke<void>("ssh_disconnect", { id });
 
 /**
  * 回答交互式认证提问（OTP / 2FA）。

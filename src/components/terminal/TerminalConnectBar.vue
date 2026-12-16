@@ -34,77 +34,79 @@ const emit = defineEmits<{ connect: []; toggleRemember: []; toggleRememberPass: 
       </button>
     </template>
     <template v-else>
-    <input v-model="form.user" class="f f-user" placeholder="用户名" spellcheck="false" />
-    <span class="at">@</span>
-    <input v-model="form.host" class="f f-host" placeholder="主机地址" spellcheck="false" />
-    <span class="colon">:</span>
-    <input
-      v-model.number="form.port"
-      class="f f-port tabular"
-      placeholder="22"
-      spellcheck="false"
-    />
-    <template v-if="authType === 'password'">
+      <input v-model="form.user" class="f f-user" placeholder="用户名" spellcheck="false" />
+      <span class="at">@</span>
+      <input v-model="form.host" class="f f-host" placeholder="主机地址" spellcheck="false" />
+      <span class="colon">:</span>
       <input
-        v-model="form.password"
-        type="password"
-        class="f f-pwd"
-        placeholder="密码"
-        @keyup.enter="emit('connect')"
+        v-model.number="form.port"
+        class="f f-port tabular"
+        placeholder="22"
+        spellcheck="false"
       />
-      <button
-        class="key-btn"
-        :class="{ 'key-on': remember }"
-        :title="remember ? '已记住密码（存入系统凭据库），点击取消' : '记住密码（存入系统凭据库）'"
-        @click="emit('toggleRemember')"
-      >
-        <KeyRound :size="13" :stroke-width="1.5" />
+      <template v-if="authType === 'password'">
+        <input
+          v-model="form.password"
+          type="password"
+          class="f f-pwd"
+          placeholder="密码"
+          @keyup.enter="emit('connect')"
+        />
+        <button
+          class="key-btn"
+          :class="{ 'key-on': remember }"
+          :title="
+            remember ? '已记住密码（存入系统凭据库），点击取消' : '记住密码（存入系统凭据库）'
+          "
+          @click="emit('toggleRemember')"
+        >
+          <KeyRound :size="13" :stroke-width="1.5" />
+        </button>
+      </template>
+      <template v-else-if="authType === 'key'">
+        <input v-model="form.keyPath" class="f f-key" placeholder="私钥路径" spellcheck="false" />
+        <input
+          v-model="form.passphrase"
+          type="password"
+          class="f f-pass"
+          placeholder="私钥口令（可空）"
+          @keyup.enter="emit('connect')"
+        />
+        <button
+          class="key-btn"
+          :class="{ 'key-on': rememberPass }"
+          :title="
+            rememberPass
+              ? '已记住口令（存入系统凭据库），点击取消'
+              : '记住口令（存入系统凭据库，按私钥路径保存）'
+          "
+          @click="emit('toggleRememberPass')"
+        >
+          <KeyRound :size="13" :stroke-width="1.5" />
+        </button>
+        <!-- 两步认证（publickey + password）的第二因子；纯密钥登录留空即可 -->
+        <input
+          v-model="form.password"
+          type="password"
+          class="f f-mfa"
+          placeholder="密码（两步验证时填）"
+          @keyup.enter="emit('connect')"
+        />
+      </template>
+      <template v-else>
+        <span class="f f-agent">使用系统 ssh-agent</span>
+        <!-- 同样是两步认证的第二因子：agent 过第一因子后服务器仍可能要密码 -->
+        <input
+          v-model="form.password"
+          type="password"
+          class="f f-mfa"
+          placeholder="密码（两步验证时填）"
+          @keyup.enter="emit('connect')"
+        />
+      </template>
+      <button class="btn-primary btn-tiny" :disabled="busy" @click="emit('connect')">
+        {{ busy ? "连接中…" : "连接" }}
       </button>
-    </template>
-    <template v-else-if="authType === 'key'">
-      <input v-model="form.keyPath" class="f f-key" placeholder="私钥路径" spellcheck="false" />
-      <input
-        v-model="form.passphrase"
-        type="password"
-        class="f f-pass"
-        placeholder="私钥口令（可空）"
-        @keyup.enter="emit('connect')"
-      />
-      <button
-        class="key-btn"
-        :class="{ 'key-on': rememberPass }"
-        :title="
-          rememberPass
-            ? '已记住口令（存入系统凭据库），点击取消'
-            : '记住口令（存入系统凭据库，按私钥路径保存）'
-        "
-        @click="emit('toggleRememberPass')"
-      >
-        <KeyRound :size="13" :stroke-width="1.5" />
-      </button>
-      <!-- 两步认证（publickey + password）的第二因子；纯密钥登录留空即可 -->
-      <input
-        v-model="form.password"
-        type="password"
-        class="f f-mfa"
-        placeholder="密码（两步验证时填）"
-        @keyup.enter="emit('connect')"
-      />
-    </template>
-    <template v-else>
-      <span class="f f-agent">使用系统 ssh-agent</span>
-      <!-- 同样是两步认证的第二因子：agent 过第一因子后服务器仍可能要密码 -->
-      <input
-        v-model="form.password"
-        type="password"
-        class="f f-mfa"
-        placeholder="密码（两步验证时填）"
-        @keyup.enter="emit('connect')"
-      />
-    </template>
-    <button class="btn-primary btn-tiny" :disabled="busy" @click="emit('connect')">
-      {{ busy ? "连接中…" : "连接" }}
-    </button>
     </template>
   </div>
 </template>

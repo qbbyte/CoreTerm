@@ -83,9 +83,7 @@ function cancel() {
     </header>
 
     <div v-if="prompt" class="apd-body">
-      <p class="apd-lead">
-        服务器要求进一步验证{{ prompt.name ? `（${prompt.name}）` : "" }}。
-      </p>
+      <p class="apd-lead">服务器要求进一步验证{{ prompt.name ? `（${prompt.name}）` : "" }}。</p>
       <p v-if="prompt.instructions" class="apd-inst">{{ prompt.instructions }}</p>
 
       <label v-for="(item, i) in items" :key="i" class="apd-field">

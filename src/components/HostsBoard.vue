@@ -189,9 +189,7 @@ watch(recentSessions, (list) => {
 // （SFTP 从资源管理器拖文件上传靠它），而 WebView2 会连带把页面内的 HTML5
 // 拖拽吞掉，主机就拖不进目录。改成自己跟鼠标走：按下记起点，越过阈值才算
 // 拖拽，松手时用坐标反查投放目标。
-type Drag =
-  | { kind: "session"; id: string; label: string }
-  | { kind: "group"; path: string };
+type Drag = { kind: "session"; id: string; label: string } | { kind: "group"; path: string };
 
 const drag = ref<Drag | null>(null);
 /** 当前悬停的投放目标；`__root__` 表示「全部主机」那一行（拖目录到根级） */
@@ -411,13 +409,7 @@ const rows = computed(() => {
  * 主机多到几百台时整表渲染会明显掉帧，和 SFTP 一样只渲染可视区。
  * 行高固定 44px（见 `.brow`），所以可以直接按行号算窗口。
  */
-const {
-  el: tableEl,
-  slice: visibleRows,
-  offsetY,
-  bodyH,
-  onScroll,
-} = useVirtualList(rows, 44);
+const { el: tableEl, slice: visibleRows, offsetY, bodyH, onScroll } = useVirtualList(rows, 44);
 
 // 换搜索词 / 换分组后行数会变少，停在原滚动位置会渲染成空表
 watch([q, filter], () => {
@@ -646,7 +638,12 @@ async function probeNow(s: SessionMeta) {
           :data-drop-path="n.path"
           @click="onNodeClick(n.path)"
           @keydown.enter.self="n.path && onNodeClick(n.path)"
-          @mousedown="beginPress($event, n.path && renaming !== n.path ? { kind: 'group', path: n.path } : null)"
+          @mousedown="
+            beginPress(
+              $event,
+              n.path && renaming !== n.path ? { kind: 'group', path: n.path } : null
+            )
+          "
         >
           <span
             class="tchev"
@@ -746,7 +743,9 @@ async function probeNow(s: SessionMeta) {
                   </span>
                   <span class="sub ellipsis">{{ s.user }}@{{ s.host }}</span>
                 </span>
-                <span class="cell-addr tabular">{{ s.host }}<template v-if="s.port !== 22">:{{ s.port }}</template></span>
+                <span class="cell-addr tabular"
+                  >{{ s.host }}<template v-if="s.port !== 22">:{{ s.port }}</template></span
+                >
                 <span
                   class="cell-os ellipsis"
                   :class="{ muted: osLabel(s) === '未识别' }"
@@ -758,7 +757,16 @@ async function probeNow(s: SessionMeta) {
                   <span v-if="s.group" class="pill" :title="s.group">{{ groupLabel(s) }}</span>
                 </span>
                 <span class="cell-state">
-                  <span class="dot" :class="stateOf(s).cls === 'on' ? 'dot-online' : stateOf(s).cls === 'busy' ? 'dot-connecting' : 'dot-offline'"></span>
+                  <span
+                    class="dot"
+                    :class="
+                      stateOf(s).cls === 'on'
+                        ? 'dot-online'
+                        : stateOf(s).cls === 'busy'
+                          ? 'dot-connecting'
+                          : 'dot-offline'
+                    "
+                  ></span>
                   {{ stateOf(s).text }}
                 </span>
                 <span class="acts">
@@ -768,7 +776,11 @@ async function probeNow(s: SessionMeta) {
                     :title="s.starred ? '取消星标' : '星标置顶'"
                     @click.stop="toggleStar(s.id)"
                   >
-                    <Star :size="11" :stroke-width="1.5" :fill="s.starred ? 'currentColor' : 'none'" />
+                    <Star
+                      :size="11"
+                      :stroke-width="1.5"
+                      :fill="s.starred ? 'currentColor' : 'none'"
+                    />
                   </button>
                   <button
                     v-if="liveId(s)"
@@ -1182,8 +1194,10 @@ async function probeNow(s: SessionMeta) {
 .btable-head,
 .brow {
   display: grid;
-  grid-template-columns:
-    28px minmax(0, 1fr) minmax(120px, 200px) minmax(96px, 150px) 96px 82px 78px;
+  grid-template-columns: 28px minmax(0, 1fr) minmax(120px, 200px) minmax(
+      96px,
+      150px
+    ) 96px 82px 78px;
   align-items: center;
   gap: var(--s-2);
 }
@@ -1389,8 +1403,7 @@ async function probeNow(s: SessionMeta) {
 @media (max-width: 980px) {
   .bbody.tree-open .btable-head,
   .bbody.tree-open .brow {
-    grid-template-columns:
-      28px minmax(0, 1fr) minmax(110px, 1fr) minmax(90px, 140px) 82px 78px;
+    grid-template-columns: 28px minmax(0, 1fr) minmax(110px, 1fr) minmax(90px, 140px) 82px 78px;
   }
   .bbody.tree-open .cell-group,
   .bbody.tree-open .col-group {

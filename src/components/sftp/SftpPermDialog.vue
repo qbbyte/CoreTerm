@@ -44,11 +44,18 @@ function bitOf(who: number, i: number) {
 }
 
 const octText = computed(() => mode.value.toString(8).padStart(3, "0"));
-const permText = computed(() =>
-  ["-", "d"][+!!attrs.value?.dir] +
-  [0, 1, 2]
-    .map((w) => [(mode.value & bitOf(w, 0)) ? "r" : "-", (mode.value & bitOf(w, 1)) ? "w" : "-", (mode.value & bitOf(w, 2)) ? "x" : "-"].join(""))
-    .join("")
+const permText = computed(
+  () =>
+    ["-", "d"][+!!attrs.value?.dir] +
+    [0, 1, 2]
+      .map((w) =>
+        [
+          mode.value & bitOf(w, 0) ? "r" : "-",
+          mode.value & bitOf(w, 1) ? "w" : "-",
+          mode.value & bitOf(w, 2) ? "x" : "-",
+        ].join("")
+      )
+      .join("")
 );
 
 /** 只在用户改过某项时才发，比较基准是打开时读到的值 */
@@ -152,95 +159,93 @@ watch(
     teleport
     @close="emit('close')"
   >
-        <header class="pd-head">
-          <Lock class="pd-ico" :size="14" :stroke-width="1.5" />
-          <span class="pd-title">权限与属主</span>
-          <span class="pd-sub" :title="props.path">{{ props.name }}</span>
-          <button class="close" title="关闭（Esc）" @click="emit('close')">
-            <X :size="15" :stroke-width="1.5" />
-          </button>
-        </header>
+    <header class="pd-head">
+      <Lock class="pd-ico" :size="14" :stroke-width="1.5" />
+      <span class="pd-title">权限与属主</span>
+      <span class="pd-sub" :title="props.path">{{ props.name }}</span>
+      <button class="close" title="关闭（Esc）" @click="emit('close')">
+        <X :size="15" :stroke-width="1.5" />
+      </button>
+    </header>
 
-        <div class="pd-body">
-          <p class="path mono" :title="props.path">{{ props.path }}</p>
+    <div class="pd-body">
+      <p class="path mono" :title="props.path">{{ props.path }}</p>
 
-          <p v-if="loading" class="muted">读取中…</p>
+      <p v-if="loading" class="muted">读取中…</p>
 
-          <template v-else-if="attrs">
-            <div class="row">
-              <span class="label">权限</span>
-              <span class="perm mono">{{ permText }}</span>
-              <span class="oct">
-                <span class="oct-pre">0</span>
-                <input
-                  class="oct-in mono"
-                  :value="octText"
-                  maxlength="4"
-                  spellcheck="false"
-                  inputmode="numeric"
-                  title="八进制，可直接输入 4 位（含 setuid/setgid/sticky）"
-                  @input="onOct"
-                />
-              </span>
-            </div>
-
-            <div class="rwx">
-              <div v-for="(w, wi) in WHO" :key="w" class="rwx-row">
-                <span class="rwx-who">{{ w }}</span>
-                <button
-                  v-for="(b, i) in BITS"
-                  :key="b.ch"
-                  class="bit"
-                  :class="{ on: has(wi, i) }"
-                  :title="`切换${w}的${b.ch === 'r' ? '读' : b.ch === 'w' ? '写' : '执行'}`"
-                  @click="toggle(wi, i)"
-                >
-                  {{ b.ch }}
-                </button>
-              </div>
-            </div>
-
-            <div class="row">
-              <span class="label">属主</span>
-              <span class="who mono" :title="attrs.user || '服务端未返回用户名'">
-                {{ attrs.user || "—" }}
-              </span>
-              <label class="num">
-                <span class="num-k">uid</span>
-                <input v-model="uid" class="num-in mono" spellcheck="false" inputmode="numeric" />
-              </label>
-            </div>
-
-            <div class="row">
-              <span class="label">属组</span>
-              <span class="who mono" :title="attrs.group || '服务端未返回组名'">
-                {{ attrs.group || "—" }}
-              </span>
-              <label class="num">
-                <span class="num-k">gid</span>
-                <input v-model="gid" class="num-in mono" spellcheck="false" inputmode="numeric" />
-              </label>
-            </div>
-
-            <p v-if="err" class="err">{{ err }}</p>
-            <p v-else-if="done" class="ok">{{ done }}</p>
-
-            <p class="note">
-              改属主需要 root 或 sudo，普通账户由服务端直接拒绝，这里照原样报错。
-              服务端若不给用户名，只能填数字 uid / gid。
-            </p>
-          </template>
-
-          <p v-else class="err">{{ err }}</p>
+      <template v-else-if="attrs">
+        <div class="row">
+          <span class="label">权限</span>
+          <span class="perm mono">{{ permText }}</span>
+          <span class="oct">
+            <span class="oct-pre">0</span>
+            <input
+              class="oct-in mono"
+              :value="octText"
+              maxlength="4"
+              spellcheck="false"
+              inputmode="numeric"
+              title="八进制，可直接输入 4 位（含 setuid/setgid/sticky）"
+              @input="onOct"
+            />
+          </span>
         </div>
 
-        <footer class="pd-foot">
-          <span class="why">{{ why }}</span>
-          <button class="btn-ghost" @click="emit('close')">取消</button>
-          <button class="btn-primary" :disabled="!dirty || !valid || busy" @click="submit">
-            应用
-          </button>
-        </footer>
+        <div class="rwx">
+          <div v-for="(w, wi) in WHO" :key="w" class="rwx-row">
+            <span class="rwx-who">{{ w }}</span>
+            <button
+              v-for="(b, i) in BITS"
+              :key="b.ch"
+              class="bit"
+              :class="{ on: has(wi, i) }"
+              :title="`切换${w}的${b.ch === 'r' ? '读' : b.ch === 'w' ? '写' : '执行'}`"
+              @click="toggle(wi, i)"
+            >
+              {{ b.ch }}
+            </button>
+          </div>
+        </div>
+
+        <div class="row">
+          <span class="label">属主</span>
+          <span class="who mono" :title="attrs.user || '服务端未返回用户名'">
+            {{ attrs.user || "—" }}
+          </span>
+          <label class="num">
+            <span class="num-k">uid</span>
+            <input v-model="uid" class="num-in mono" spellcheck="false" inputmode="numeric" />
+          </label>
+        </div>
+
+        <div class="row">
+          <span class="label">属组</span>
+          <span class="who mono" :title="attrs.group || '服务端未返回组名'">
+            {{ attrs.group || "—" }}
+          </span>
+          <label class="num">
+            <span class="num-k">gid</span>
+            <input v-model="gid" class="num-in mono" spellcheck="false" inputmode="numeric" />
+          </label>
+        </div>
+
+        <p v-if="err" class="err">{{ err }}</p>
+        <p v-else-if="done" class="ok">{{ done }}</p>
+
+        <p class="note">
+          改属主需要 root 或 sudo，普通账户由服务端直接拒绝，这里照原样报错。
+          服务端若不给用户名，只能填数字 uid / gid。
+        </p>
+      </template>
+
+      <p v-else class="err">{{ err }}</p>
+    </div>
+
+    <footer class="pd-foot">
+      <span class="why">{{ why }}</span>
+      <button class="btn-ghost" @click="emit('close')">取消</button>
+      <button class="btn-primary" :disabled="!dirty || !valid || busy" @click="submit">应用</button>
+    </footer>
   </ModalDialog>
 </template>
 

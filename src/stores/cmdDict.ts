@@ -92,9 +92,9 @@ const SUB: Record<string, string[]> = {
   ],
   nginx: ["-t", "-s reload", "-s stop", "-s restart"],
   journalctl: ["-u", "-f", "-n 100", "--since today", "-xe"],
-  "apt": ["update", "upgrade -y", "install -y", "remove", "search", "list --installed"],
+  apt: ["update", "upgrade -y", "install -y", "remove", "search", "list --installed"],
   "apt-get": ["update", "upgrade -y", "install -y", "remove", "autoremove -y"],
-  "dnf": ["install -y", "remove", "update", "search", "list installed", "repolist"],
+  dnf: ["install -y", "remove", "update", "search", "list installed", "repolist"],
   yum: ["install -y", "remove", "update", "search", "list installed"],
   npm: [
     "install",
@@ -111,7 +111,13 @@ const SUB: Record<string, string[]> = {
   pnpm: ["install", "add", "add -D", "run dev", "run build", "run test", "dlx", "publish"],
   node: ["-v", "--version", "-e", "server.js"],
   python: ["-m venv .venv", "-m http.server", "-m pip install -r requirements.txt", "--version"],
-  pip: ["install", "install -r requirements.txt", "install -U", "list", "freeze > requirements.txt"],
+  pip: [
+    "install",
+    "install -r requirements.txt",
+    "install -U",
+    "list",
+    "freeze > requirements.txt",
+  ],
   ssh: ["-i", "-p 22", "-L", "-D 1080", "-N -f"],
   scp: ["-r", "-P 22"],
   rsync: ["-avz --progress", "-avz --delete", "-e ssh"],
@@ -246,7 +252,7 @@ const NOTES: Record<string, string> = {
   "journalctl -xe": "看最近错误与相关上下文",
 
   // 包管理
-  "apt": "Debian/Ubuntu 包管理",
+  apt: "Debian/Ubuntu 包管理",
   "apt update": "更新软件源索引（不升级任何包）",
   "apt upgrade -y": "升级已安装的包",
   "apt install -y": "安装软件包",
@@ -459,7 +465,5 @@ export function dictSuggestions(line: string): string[] {
   const rest = line.slice(sp + 1);
   const subs = SUB[cmd];
   if (!subs) return [];
-  return subs
-    .filter((s) => s.length > rest.length && s.startsWith(rest))
-    .map((s) => `${cmd} ${s}`);
+  return subs.filter((s) => s.length > rest.length && s.startsWith(rest)).map((s) => `${cmd} ${s}`);
 }

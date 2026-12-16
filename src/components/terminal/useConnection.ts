@@ -303,12 +303,7 @@ export function useConnection(opts: {
     if (!connOpts?.auto) manualClose = false;
     // 自动重连时若内存里没有密码，再从凭据库取一次，避免"记住了密码却重连失败"；
     // 密钥 / agent 认证同样适用 —— 多因子服务器的第二因子就是这条密码
-    if (
-      connOpts?.auto &&
-      !form.password &&
-      opts.remember.value &&
-      opts.meta.value
-    ) {
+    if (connOpts?.auto && !form.password && opts.remember.value && opts.meta.value) {
       const saved = await loadCredential(opts.meta.value).catch(() => null);
       if (saved) form.password = saved;
     }

@@ -373,13 +373,15 @@ fn finish(raw: &Raw, prev: Option<&Prev>, now: Instant) -> (SysStats, Prev) {
         .core_cpu
         .iter()
         .enumerate()
-        .map(|(i, &(total, idle))| match prev.and_then(|p| p.cores.get(i)) {
-            Some(&(pt, pi)) if total > pt && idle >= pi => {
-                let dt = total - pt;
-                pct(dt.saturating_sub(idle - pi), dt)
-            }
-            _ => pct(total.saturating_sub(idle), total),
-        })
+        .map(
+            |(i, &(total, idle))| match prev.and_then(|p| p.cores.get(i)) {
+                Some(&(pt, pi)) if total > pt && idle >= pi => {
+                    let dt = total - pt;
+                    pct(dt.saturating_sub(idle - pi), dt)
+                }
+                _ => pct(total.saturating_sub(idle), total),
+            },
+        )
         .collect();
 
     let (net_rx, net_tx) = match (prev, prev.and_then(|p| p.at)) {
@@ -556,7 +558,11 @@ tmpfs               16384        0     16384       0% /run
             cpu_idle: 890_000,
             net_rx: 4_000,
             net_tx: 6_000,
-            at: Some(Instant::now().checked_sub(std::time::Duration::from_secs(2)).unwrap()),
+            at: Some(
+                Instant::now()
+                    .checked_sub(std::time::Duration::from_secs(2))
+                    .unwrap(),
+            ),
             ..Prev::default()
         };
         let (stats, _) = finish(&raw, Some(&prev), Instant::now());

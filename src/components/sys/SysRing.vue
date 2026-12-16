@@ -46,27 +46,15 @@ const digits = computed(() =>
 
 const toneClass = computed(() => {
   // 阈值放宽到 80 / 92：磁盘常年 70%+，按 70 分档会让每台机器一上来就发黄
-  const t =
-    props.tone ?? (clamped.value >= 92 ? "danger" : clamped.value >= 80 ? "warn" : "ok");
+  const t = props.tone ?? (clamped.value >= 92 ? "danger" : clamped.value >= 80 ? "warn" : "ok");
   return `tone-${t}`;
 });
 </script>
 
 <template>
   <div class="gauge" :class="toneClass" :style="{ '--ring-base': `${size}px` }">
-    <svg
-      class="gauge-svg"
-      :viewBox="`0 0 ${size} ${size}`"
-      role="img"
-      :aria-label="`${display}%`"
-    >
-      <circle
-        class="track"
-        :cx="size / 2"
-        :cy="size / 2"
-        :r="radius"
-        :stroke-width="width"
-      />
+    <svg class="gauge-svg" :viewBox="`0 0 ${size} ${size}`" role="img" :aria-label="`${display}%`">
+      <circle class="track" :cx="size / 2" :cy="size / 2" :r="radius" :stroke-width="width" />
       <circle
         class="bar"
         :class="{ full: clamped >= 100 }"

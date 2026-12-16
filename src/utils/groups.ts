@@ -232,7 +232,9 @@ export function movePlan(sessions: SessionMeta[], from: string, parent: string):
   const to = joinGroup(parent, leaf);
   // 原地不动，或者要挪进自己的子孙里（那会丢节点）
   if (to === f || isInside(to, f)) return [];
-  return patchOf(sessions, (s) => (underGroup(s.group ?? "", f) ? rebase(s.group ?? "", f, to) : null));
+  return patchOf(sessions, (s) =>
+    underGroup(s.group ?? "", f) ? rebase(s.group ?? "", f, to) : null
+  );
 }
 
 /** 改名：同父级下换一个名字，子树跟着走；撞上同名目录就等于合并 */
@@ -242,7 +244,9 @@ export function renamePlan(sessions: SessionMeta[], path: string, name: string):
   if (!p || !n) return [];
   const to = joinGroup(parentOf(p), n);
   if (to === p) return [];
-  return patchOf(sessions, (s) => (underGroup(s.group ?? "", p) ? rebase(s.group ?? "", p, to) : null));
+  return patchOf(sessions, (s) =>
+    underGroup(s.group ?? "", p) ? rebase(s.group ?? "", p, to) : null
+  );
 }
 
 /** 解散一个目录：组内主机全部退回「未分组」，主机本身不删 */
@@ -255,4 +259,3 @@ export function dissolvePlan(sessions: SessionMeta[], path: string): GroupPatch[
 export function assignPlan(ids: string[], path: string): GroupPatch[] {
   return ids.map((id) => ({ id, group: normalizeGroup(path) }));
 }
-

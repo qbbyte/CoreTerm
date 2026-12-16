@@ -3,9 +3,9 @@
 use tauri::{AppHandle, State};
 
 use crate::adapters::tauri_sink::sink_of;
-use crate::error::AppResult;
 use crate::domain::ssh::sftp::{self, FileChunk, RemoteAttrs, RemoteEntry, SftpStatus};
 use crate::domain::ssh::SshState;
+use crate::error::AppResult;
 
 #[tauri::command]
 pub fn sftp_status(state: State<'_, SshState>, id: String) -> SftpStatus {
@@ -22,11 +22,7 @@ pub async fn sftp_list(
 }
 
 #[tauri::command]
-pub async fn sftp_mkdir(
-    state: State<'_, SshState>,
-    id: String,
-    path: String,
-) -> AppResult<()> {
+pub async fn sftp_mkdir(state: State<'_, SshState>, id: String, path: String) -> AppResult<()> {
     sftp::mkdir(state.inner(), &id, path).await
 }
 

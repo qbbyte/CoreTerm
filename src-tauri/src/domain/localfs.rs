@@ -93,7 +93,8 @@ pub(crate) fn list_dir(path: &str) -> Result<Vec<LocalEntry>, String> {
 /// 写一段文本到本地文件（导出终端日志）。
 ///
 /// 只接受绝对路径：导出走系统保存对话框，路径由用户选，这里不做目录推导。
-pub(crate) fn write_text(path: &str, text: &str) -> Result<(), String> {    if !Path::new(path).is_absolute() {
+pub(crate) fn write_text(path: &str, text: &str) -> Result<(), String> {
+    if !Path::new(path).is_absolute() {
         return Err("导出路径必须是绝对路径".to_string());
     }
     if text.len() > MAX_EXPORT_BYTES {

@@ -12,9 +12,7 @@ export interface QuickTarget {
   port: number;
 }
 
-export type QuickParse =
-  | { ok: true; target: QuickTarget }
-  | { ok: false; error: string };
+export type QuickParse = { ok: true; target: QuickTarget } | { ok: false; error: string };
 
 function parsePort(text: string): { ok: true; port: number } | { ok: false; error: string } {
   if (!/^\d+$/.test(text)) return { ok: false, error: "端口必须是数字" };

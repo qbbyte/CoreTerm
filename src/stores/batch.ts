@@ -83,7 +83,7 @@ async function optionsFor(meta: SessionMeta): Promise<ConnectOptions> {
     port: meta.port,
     user: meta.user,
     password,
-    keyPath: authType === "key" ? meta.keyPath ?? null : null,
+    keyPath: authType === "key" ? (meta.keyPath ?? null) : null,
     keyPassphrase: null,
     useAgent: authType === "agent",
     acceptFingerprint: null,
@@ -91,11 +91,7 @@ async function optionsFor(meta: SessionMeta): Promise<ConnectOptions> {
   };
 }
 
-async function runOne(
-  res: BatchResult,
-  meta: SessionMeta,
-  command: string
-): Promise<void> {
+async function runOne(res: BatchResult, meta: SessionMeta, command: string): Promise<void> {
   res.status = "running";
   const t0 = performance.now();
   try {

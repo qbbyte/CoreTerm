@@ -84,9 +84,7 @@ const {
 } = useFileActions();
 
 /** v-if 收窄到模板里不一定生效，给输入行一个恒非空的模型 */
-const editingValue = computed<EditingState>(
-  () => editing.value ?? { mode: "mkdir", value: "" }
-);
+const editingValue = computed<EditingState>(() => editing.value ?? { mode: "mkdir", value: "" });
 
 /** 外部编辑器状态条：文件名 + 当前同步状态 */
 const editName = computed(() => {
@@ -126,62 +124,62 @@ const editState = computed(() => {
       </button>
     </div>
     <div class="remote-side">
-    <SftpToolbar
-      :ready="ready"
-      :connected="connected"
-      :has-selection="!!selectedEntry"
-      :dual="store.sftp.dual"
-      @upload="doUpload"
-      @upload-dir="doUploadDir"
-      @download="doDownload"
-      @mkdir="startMkdir"
-      @rename="startRename"
-      @remove="doDelete"
-      @refresh="refreshDir"
-      @tunnel="openForwardTab"
-      @dual="toggleDual"
-    />
-
-    <template v-if="ready">
-      <SftpPathBar />
-
-      <!-- 用本机编辑器打开中的文件：保存即回传，这里给个看得见的状态 -->
-      <div v-if="store.sftp.editing" class="sftp-edit-chip">
-        <ExternalLink :size="11" :stroke-width="1.5" />
-        <span class="ellipsis">{{ editName }}</span>
-        <span class="dim">{{ editState }}</span>
-        <span class="grow"></span>
-        <button class="link" title="停止跟踪这个文件" @click="stopEditWatch">结束</button>
-      </div>
-
-      <SftpEditRow
-        v-if="editing"
-        :model-value="editingValue"
-        :busy="busy"
-        @update:model-value="editing = $event"
-        @submit="commitEdit"
-        @cancel="cancelEdit"
+      <SftpToolbar
+        :ready="ready"
+        :connected="connected"
+        :has-selection="!!selectedEntry"
+        :dual="store.sftp.dual"
+        @upload="doUpload"
+        @upload-dir="doUploadDir"
+        @download="doDownload"
+        @mkdir="startMkdir"
+        @rename="startRename"
+        @remove="doDelete"
+        @refresh="refreshDir"
+        @tunnel="openForwardTab"
+        @dual="toggleDual"
       />
 
-      <SftpFileList @contextmenu="openCtx" />
+      <template v-if="ready">
+        <SftpPathBar />
 
-      <!-- 整块面板都能接收拖拽，这里只是把"可以拖"这件事说出来 -->
-      <div class="sftp-dropzone">
-        <CloudUpload :size="14" :stroke-width="1.5" />
-        拖动文件到此处上传
-      </div>
+        <!-- 用本机编辑器打开中的文件：保存即回传，这里给个看得见的状态 -->
+        <div v-if="store.sftp.editing" class="sftp-edit-chip">
+          <ExternalLink :size="11" :stroke-width="1.5" />
+          <span class="ellipsis">{{ editName }}</span>
+          <span class="dim">{{ editState }}</span>
+          <span class="grow"></span>
+          <button class="link" title="停止跟踪这个文件" @click="stopEditWatch">结束</button>
+        </div>
 
-      <div class="sftp-foot">
-        <span class="dim">{{ store.sftp.entries.length }} 项</span>
-      </div>
-    </template>
+        <SftpEditRow
+          v-if="editing"
+          :model-value="editingValue"
+          :busy="busy"
+          @update:model-value="editing = $event"
+          @submit="commitEdit"
+          @cancel="cancelEdit"
+        />
 
-    <SftpEmptyState
-      v-else
-      :status="store.sftp.status"
-      :connected="connected"
-      :error="store.sftp.error"
-    />
+        <SftpFileList @contextmenu="openCtx" />
+
+        <!-- 整块面板都能接收拖拽，这里只是把"可以拖"这件事说出来 -->
+        <div class="sftp-dropzone">
+          <CloudUpload :size="14" :stroke-width="1.5" />
+          拖动文件到此处上传
+        </div>
+
+        <div class="sftp-foot">
+          <span class="dim">{{ store.sftp.entries.length }} 项</span>
+        </div>
+      </template>
+
+      <SftpEmptyState
+        v-else
+        :status="store.sftp.status"
+        :connected="connected"
+        :error="store.sftp.error"
+      />
     </div>
 
     <SftpContextMenu
@@ -223,4 +221,3 @@ const editState = computed(() => {
     <SftpPreviewDialog v-if="store.sftp.preview || store.sftp.previewLoading" />
   </aside>
 </template>
-

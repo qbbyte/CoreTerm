@@ -115,7 +115,6 @@ impl Serialize for AppError {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -8,8 +8,6 @@ import type { ForwardRule } from "../types";
 export const forwardStart = (id: string, rule: ForwardRule) =>
   invoke<ForwardRule>("forward_start", { id, rule });
 
-export const forwardStop = (forwardId: string) =>
-  invoke<void>("forward_stop", { forwardId });
+export const forwardStop = (forwardId: string) => invoke<void>("forward_stop", { forwardId });
 
-export const forwardList = (id: string) =>
-  invoke<ForwardRule[]>("forward_list", { id });
+export const forwardList = (id: string) => invoke<ForwardRule[]>("forward_list", { id });

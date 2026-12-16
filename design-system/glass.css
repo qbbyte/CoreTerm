@@ -26,8 +26,11 @@
   -webkit-backdrop-filter: var(--glass-blur-strong);
   backdrop-filter: var(--glass-blur-strong);
   border-radius: var(--r-lg);
-  box-shadow: var(--glass-highlight), 0 0 0 1px var(--glass-rim),
-    0 0 0 1.5px rgba(28, 36, 48, 0.05), var(--glass-shadow);
+  box-shadow:
+    var(--glass-highlight),
+    0 0 0 1px var(--glass-rim),
+    0 0 0 1.5px rgba(28, 36, 48, 0.05),
+    var(--glass-shadow);
   isolation: isolate;
 }
 
@@ -39,10 +42,13 @@
   border-radius: inherit;
   padding: 1px;
   background: var(--glass-edge);
-  -webkit-mask: linear-gradient(#000 0 0) content-box,
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
     linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
   mask-composite: exclude;
   pointer-events: none;
 }

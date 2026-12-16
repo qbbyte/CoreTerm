@@ -26,8 +26,13 @@ use crate::events::{EventSink, TransferProgress};
 /// 每个会话的 SFTP 通道状态，连接时即确定
 #[derive(Clone)]
 pub enum Slot {
-    Ready { session: Arc<SftpSession>, cwd: String },
-    Failed { message: String },
+    Ready {
+        session: Arc<SftpSession>,
+        cwd: String,
+    },
+    Failed {
+        message: String,
+    },
 }
 
 #[derive(Serialize, Clone)]
@@ -96,7 +101,10 @@ fn perm_string(mode: Option<u32>, is_dir: bool) -> String {
     let bits = m & 0o777;
     let mut s = String::with_capacity(10);
     s.push(if is_dir { 'd' } else { '-' });
-    for (i, ch) in [('r', 0o400), ('w', 0o200), ('x', 0o100)].iter().enumerate() {
+    for (i, ch) in [('r', 0o400), ('w', 0o200), ('x', 0o100)]
+        .iter()
+        .enumerate()
+    {
         let _ = i;
         s.push(if bits & ch.1 != 0 { ch.0 } else { '-' });
     }
@@ -179,13 +187,13 @@ pub(crate) fn status(state: &SshState, id: &str) -> SftpStatus {
     }
 }
 
-pub(crate) async fn list(
-    state: &SshState,
-    id: &str,
-    path: String,
-) -> AppResult<Vec<RemoteEntry>> {
+pub(crate) async fn list(state: &SshState, id: &str, path: String) -> AppResult<Vec<RemoteEntry>> {
     let sftp = session_of(state, id)?;
-    let target = if path.trim().is_empty() { ".".to_string() } else { path };
+    let target = if path.trim().is_empty() {
+        ".".to_string()
+    } else {
+        path
+    };
 
     let rd = sftp
         .read_dir(target.clone())
@@ -229,24 +237,14 @@ pub(crate) async fn mkdir(state: &SshState, id: &str, path: String) -> AppResult
         .map_err(|e| AppError::other(format!("新建目录失败：{e}")))
 }
 
-pub(crate) async fn rename(
-    state: &SshState,
-    id: &str,
-    from: String,
-    to: String,
-) -> AppResult<()> {
+pub(crate) async fn rename(state: &SshState, id: &str, from: String, to: String) -> AppResult<()> {
     let sftp = session_of(state, id)?;
     sftp.rename(from, to)
         .await
         .map_err(|e| AppError::other(format!("重命名失败：{e}")))
 }
 
-pub(crate) async fn remove(
-    state: &SshState,
-    id: &str,
-    path: String,
-    dir: bool,
-) -> AppResult<()> {
+pub(crate) async fn remove(state: &SshState, id: &str, path: String, dir: bool) -> AppResult<()> {
     let sftp = session_of(state, id)?;
     if dir {
         sftp.remove_dir(path)
@@ -333,9 +331,7 @@ pub(crate) async fn set_attrs(
         mtime: None,
     };
     sftp.set_metadata(&path, want).await.map_err(|e| {
-        AppError::other(format!(
-            "修改属性失败：{e}（改属主通常需要 root 或 sudo）"
-        ))
+        AppError::other(format!("修改属性失败：{e}（改属主通常需要 root 或 sudo）"))
     })?;
     let meta = sftp
         .symlink_metadata(&path)
@@ -705,7 +701,10 @@ fn remote_part(path: &str) -> String {
 }
 
 fn local_part(path: &Path) -> PathBuf {
-    let mut name = path.file_name().map(OsStr::to_os_string).unwrap_or_default();
+    let mut name = path
+        .file_name()
+        .map(OsStr::to_os_string)
+        .unwrap_or_default();
     name.push(PART_SUFFIX);
     path.with_file_name(name)
 }
@@ -769,7 +768,12 @@ fn commit_local(part: &Path, target: &Path) -> AppResult<()> {
 fn register(tid: &str) -> Arc<AtomicBool> {
     let flag = Arc::new(AtomicBool::new(false));
     if let Ok(mut m) = transfers().lock() {
-        m.insert(tid.to_string(), Transfer { cancel: flag.clone() });
+        m.insert(
+            tid.to_string(),
+            Transfer {
+                cancel: flag.clone(),
+            },
+        );
     }
     flag
 }
@@ -901,9 +905,7 @@ pub(crate) fn upload(
         let path = PathBuf::from(&local);
 
         tokio::spawn(async move {
-            let is_dir = tokio::fs::metadata(&path)
-                .await
-                .is_ok_and(|m| m.is_dir());
+            let is_dir = tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_dir());
 
             if is_dir {
                 upload_tree(&sink, &sftp, &path, &remote_dir, &name, &tid, &cancel).await;
@@ -1018,7 +1020,14 @@ async fn upload_tree(
         Err(_) => return emit_fail(sink, tid, name, "up", &remote, &"遍历本地目录时出错".into()),
     };
 
-    let mut prog = progress_of(tid, name, "up", remote.clone(), tree.total, file_count(tree.files.len()));
+    let mut prog = progress_of(
+        tid,
+        name,
+        "up",
+        remote.clone(),
+        tree.total,
+        file_count(tree.files.len()),
+    );
     sink.transfer(prog.clone());
 
     let result: AppResult<()> = async {
@@ -1235,7 +1244,8 @@ async fn download_one(
 
 /// 相对路径拼到本地根下。按 `/` 逐段 join，避免 `a/b` 在 Windows 上被当成一个文件名。
 fn local_join(root: &Path, rel: &str) -> PathBuf {
-    rel.split('/').fold(root.to_path_buf(), |p, seg| p.join(seg))
+    rel.split('/')
+        .fold(root.to_path_buf(), |p, seg| p.join(seg))
 }
 
 async fn download_tree(
@@ -1247,9 +1257,7 @@ async fn download_tree(
     cancel: &AtomicBool,
 ) {
     let Dest {
-        path: target,
-        name,
-        ..
+        path: target, name, ..
     } = *dest;
     let tree = match walk_remote(sftp, remote).await {
         Ok(t) => t,
@@ -1399,7 +1407,8 @@ mod tests {
 
     #[test]
     fn detects_utf8_and_gbk() {
-        let text = "这是一段用于编码探测的中文文本，样本要足够长，否则统计模型容易猜偏到别的编码上去。";
+        let text =
+            "这是一段用于编码探测的中文文本，样本要足够长，否则统计模型容易猜偏到别的编码上去。";
         assert_eq!(detect_encoding(text.as_bytes()).name(), "UTF-8");
         let (gbk, _, _) = encoding_rs::GBK.encode(text);
         assert_eq!(detect_encoding(gbk.as_ref()).name(), "GBK");

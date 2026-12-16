@@ -57,7 +57,11 @@ function onEnter(e: KeyboardEvent) {
       @keydown.enter="onEnter"
       @keyup.esc="emit('cancel')"
     />
-    <button class="mini-btn primary" :disabled="busy || !modelValue.value.trim()" @click="emit('submit')">
+    <button
+      class="mini-btn primary"
+      :disabled="busy || !modelValue.value.trim()"
+      @click="emit('submit')"
+    >
       确定
     </button>
     <button class="mini-btn" @click="emit('cancel')">取消</button>

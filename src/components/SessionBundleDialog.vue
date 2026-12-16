@@ -252,122 +252,122 @@ function submit() {
     :z-index="110"
     @close="close"
   >
-      <header class="bd-head">
-        <FileKey2 :size="15" :stroke-width="1.5" class="bd-ico" />
-        <span class="bd-title">{{ isExport ? "导出会话包" : "导入会话包" }}</span>
-        <span class="bd-sub">
-          {{ isExport ? `${exportSessions.length} 个会话` : "AES-256-GCM · PBKDF2" }}
-        </span>
-        <button class="close" title="关闭（Esc）" @click="close">
-          <X :size="15" :stroke-width="1.5" />
-        </button>
-      </header>
+    <header class="bd-head">
+      <FileKey2 :size="15" :stroke-width="1.5" class="bd-ico" />
+      <span class="bd-title">{{ isExport ? "导出会话包" : "导入会话包" }}</span>
+      <span class="bd-sub">
+        {{ isExport ? `${exportSessions.length} 个会话` : "AES-256-GCM · PBKDF2" }}
+      </span>
+      <button class="close" title="关闭（Esc）" @click="close">
+        <X :size="15" :stroke-width="1.5" />
+      </button>
+    </header>
 
-      <div class="bd-body">
-        <p class="bd-lead">
-          {{
-            isExport
-              ? "把主机、分组和连接方式装进一个加密文件，换机器或交给同事都能直接用。"
-              : "选择一个会话包，输入导出时设的口令。已存在的主机会跳过，不会覆盖本机记录。"
-          }}
-        </p>
+    <div class="bd-body">
+      <p class="bd-lead">
+        {{
+          isExport
+            ? "把主机、分组和连接方式装进一个加密文件，换机器或交给同事都能直接用。"
+            : "选择一个会话包，输入导出时设的口令。已存在的主机会跳过，不会覆盖本机记录。"
+        }}
+      </p>
 
-        <div v-if="isExport" class="field">
-          <span class="label">范围</span>
-          <div class="scope">
-            <label
-              v-for="r in scopeRows"
-              :key="r.path || '__ungrouped'"
-              class="scope-row"
-              :style="{ paddingLeft: `${r.depth * 12 + 8}px` }"
-            >
-              <input
-                type="checkbox"
-                :checked="!excluded.has(r.path)"
-                @change="onScopeChange($event, r.path)"
-              />
-              <span class="scope-name ellipsis">{{ r.label }}</span>
-              <span class="scope-count">{{ r.own }}</span>
-            </label>
-            <p v-if="!scopeRows.length" class="scope-empty hint">还没有会话，先建一台再导出。</p>
-          </div>
+      <div v-if="isExport" class="field">
+        <span class="label">范围</span>
+        <div class="scope">
+          <label
+            v-for="r in scopeRows"
+            :key="r.path || '__ungrouped'"
+            class="scope-row"
+            :style="{ paddingLeft: `${r.depth * 12 + 8}px` }"
+          >
+            <input
+              type="checkbox"
+              :checked="!excluded.has(r.path)"
+              @change="onScopeChange($event, r.path)"
+            />
+            <span class="scope-name ellipsis">{{ r.label }}</span>
+            <span class="scope-count">{{ r.own }}</span>
+          </label>
+          <p v-if="!scopeRows.length" class="scope-empty hint">还没有会话，先建一台再导出。</p>
         </div>
-
-        <label v-if="!isExport" class="field">
-          <span class="label">文件</span>
-          <div class="file-row">
-            <button class="btn-ghost pick" @click="pickFile">
-              <Upload :size="12" :stroke-width="1.5" />
-              选择…
-            </button>
-            <span class="path ellipsis" :title="pickedFile">{{ pickedFile || "尚未选择" }}</span>
-          </div>
-        </label>
-
-        <label class="field">
-          <span class="label">口令</span>
-          <input
-            v-model="pass"
-            class="input"
-            type="password"
-            autocomplete="new-password"
-            spellcheck="false"
-            :placeholder="isExport ? `至少 ${MIN_PASS} 位，别忘了它` : '导出时设的口令'"
-          />
-        </label>
-
-        <label v-if="isExport" class="field">
-          <span class="label">确认口令</span>
-          <input
-            v-model="pass2"
-            class="input"
-            type="password"
-            autocomplete="new-password"
-            spellcheck="false"
-            placeholder="再输一次"
-          />
-          <span v-if="pass2 && pass !== pass2" class="hint hint-warn">两次输入不一致</span>
-        </label>
-
-        <label v-if="isExport" class="check" :class="{ off: !savedCount }">
-          <input v-model="withCreds" type="checkbox" :disabled="!savedCount" />
-          <span>
-            连密码一起导出
-            <em v-if="savedCount">（{{ savedCount }} 个已保存）</em>
-            <em v-else>（本机没有保存过密码）</em>
-          </span>
-        </label>
-
-        <p v-if="isExport && withCreds && savedCount" class="warn">
-          <AlertTriangle :size="12" :stroke-width="1.5" />
-          包里会带明文可解的密码。只发给你信任的人，别放公开网盘。
-        </p>
-
-        <p v-if="err" class="err">{{ err }}</p>
-
-        <p v-if="done" class="ok">
-          <Check :size="12" :stroke-width="2" />
-          已导出到 <span class="mono">{{ done }}</span>
-        </p>
-
-        <p v-if="imported" class="ok">
-          <Check :size="12" :stroke-width="2" />
-          {{ imported }}
-        </p>
-
-        <p class="bd-note">
-          文件里是 AES-256-GCM 密文，密钥由口令经 PBKDF2-SHA256（21 万轮）派生；
-          口令丢了无法找回，文件里也不含任何可用于爆破的校验字段。
-        </p>
       </div>
 
-      <footer class="bd-foot">
-        <button class="btn-ghost" @click="close">{{ done || imported ? "关闭" : "取消" }}</button>
-        <button class="btn-primary" :disabled="!canSubmit" @click="submit">
-          <component :is="isExport ? Download : Upload" :size="13" :stroke-width="1.5" />
-          {{ busy ? "处理中…" : isExport ? "加密导出" : "解密并导入" }}
-        </button>
-      </footer>
+      <label v-if="!isExport" class="field">
+        <span class="label">文件</span>
+        <div class="file-row">
+          <button class="btn-ghost pick" @click="pickFile">
+            <Upload :size="12" :stroke-width="1.5" />
+            选择…
+          </button>
+          <span class="path ellipsis" :title="pickedFile">{{ pickedFile || "尚未选择" }}</span>
+        </div>
+      </label>
+
+      <label class="field">
+        <span class="label">口令</span>
+        <input
+          v-model="pass"
+          class="input"
+          type="password"
+          autocomplete="new-password"
+          spellcheck="false"
+          :placeholder="isExport ? `至少 ${MIN_PASS} 位，别忘了它` : '导出时设的口令'"
+        />
+      </label>
+
+      <label v-if="isExport" class="field">
+        <span class="label">确认口令</span>
+        <input
+          v-model="pass2"
+          class="input"
+          type="password"
+          autocomplete="new-password"
+          spellcheck="false"
+          placeholder="再输一次"
+        />
+        <span v-if="pass2 && pass !== pass2" class="hint hint-warn">两次输入不一致</span>
+      </label>
+
+      <label v-if="isExport" class="check" :class="{ off: !savedCount }">
+        <input v-model="withCreds" type="checkbox" :disabled="!savedCount" />
+        <span>
+          连密码一起导出
+          <em v-if="savedCount">（{{ savedCount }} 个已保存）</em>
+          <em v-else>（本机没有保存过密码）</em>
+        </span>
+      </label>
+
+      <p v-if="isExport && withCreds && savedCount" class="warn">
+        <AlertTriangle :size="12" :stroke-width="1.5" />
+        包里会带明文可解的密码。只发给你信任的人，别放公开网盘。
+      </p>
+
+      <p v-if="err" class="err">{{ err }}</p>
+
+      <p v-if="done" class="ok">
+        <Check :size="12" :stroke-width="2" />
+        已导出到 <span class="mono">{{ done }}</span>
+      </p>
+
+      <p v-if="imported" class="ok">
+        <Check :size="12" :stroke-width="2" />
+        {{ imported }}
+      </p>
+
+      <p class="bd-note">
+        文件里是 AES-256-GCM 密文，密钥由口令经 PBKDF2-SHA256（21 万轮）派生；
+        口令丢了无法找回，文件里也不含任何可用于爆破的校验字段。
+      </p>
+    </div>
+
+    <footer class="bd-foot">
+      <button class="btn-ghost" @click="close">{{ done || imported ? "关闭" : "取消" }}</button>
+      <button class="btn-primary" :disabled="!canSubmit" @click="submit">
+        <component :is="isExport ? Download : Upload" :size="13" :stroke-width="1.5" />
+        {{ busy ? "处理中…" : isExport ? "加密导出" : "解密并导入" }}
+      </button>
+    </footer>
   </ModalDialog>
 </template>
 

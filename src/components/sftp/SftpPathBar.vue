@@ -73,7 +73,11 @@ function onEnter(e: KeyboardEvent) {
     />
     <template v-else>
       <div class="crumb-box">
-        <div class="crumb-path" title="点击空白处可输入或粘贴路径，回车跳转" @click="onPathAreaClick">
+        <div
+          class="crumb-path"
+          title="点击空白处可输入或粘贴路径，回车跳转"
+          @click="onPathAreaClick"
+        >
           <template v-for="(c, i) in crumbs" :key="c.path">
             <span v-if="i > 1" class="slash">/</span>
             <button class="crumb ellipsis" @click="listDir(c.path)">{{ c.label }}</button>

@@ -39,7 +39,7 @@ pub fn run() {
             commands::forward::forward_stop,
             commands::forward::forward_list,
             commands::sysmon::sysmon_snapshot,
-        commands::osprobe::os_probe,
+            commands::osprobe::os_probe,
             commands::logtail::log_tail_start,
             commands::logtail::log_tail_stop,
             commands::ports::port_list,

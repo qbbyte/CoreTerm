@@ -46,9 +46,7 @@ const tabs = [
   { key: "ports", label: "端口", icon: markRaw(Network) },
 ] as const;
 
-const running = computed(
-  () => store.transfers.filter((t) => t.status === "running").length
-);
+const running = computed(() => store.transfers.filter((t) => t.status === "running").length);
 const forwarding = computed(() => store.forwards.length);
 
 /** ←/→ 在页签间切换并跟着焦点走，Home / End 到首尾 */
@@ -148,7 +146,9 @@ function onTabsKey(e: KeyboardEvent) {
   font-size: var(--fs-11);
   white-space: nowrap;
   color: var(--c-text-tertiary);
-  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+  transition:
+    background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
 }
 .tab:hover {
   color: var(--c-text-primary);

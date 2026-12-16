@@ -1,15 +1,10 @@
 //! 系统凭据库相关命令。
 
-use crate::error::AppResult;
 use crate::domain::creds::{self, CredResult};
+use crate::error::AppResult;
 
 #[tauri::command]
-pub fn cred_save(
-    host: String,
-    port: u16,
-    user: String,
-    password: String,
-) -> AppResult<()> {
+pub fn cred_save(host: String, port: u16, user: String, password: String) -> AppResult<()> {
     creds::save(&host, port, &user, &password)
 }
 

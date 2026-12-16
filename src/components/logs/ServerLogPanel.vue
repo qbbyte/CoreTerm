@@ -114,11 +114,7 @@ onMounted(() => {
   <section class="svclog">
     <div class="svc-form">
       <div class="svc-seg">
-        <button
-          :class="{ on: mode === 'file' }"
-          title="跟读文件（tail -F）"
-          @click="mode = 'file'"
-        >
+        <button :class="{ on: mode === 'file' }" title="跟读文件（tail -F）" @click="mode = 'file'">
           文件
         </button>
         <button
@@ -173,7 +169,7 @@ onMounted(() => {
         :title="p"
         @click="fillFrom(p)"
       >
-        {{ p.replace('/var/log/', '') }}
+        {{ p.replace("/var/log/", "") }}
       </button>
     </div>
 
@@ -189,12 +185,7 @@ onMounted(() => {
         }}
       </span>
       <span class="svc-count tabular">{{ rows.length }} / {{ tailState.rows.length }}</span>
-      <input
-        v-model="tailState.filter"
-        class="svc-filter"
-        placeholder="过滤"
-        spellcheck="false"
-      />
+      <input v-model="tailState.filter" class="svc-filter" placeholder="过滤" spellcheck="false" />
       <button
         class="svc-ico"
         :title="tailState.follow ? '暂停滚动（内容继续接收）' : '跳到最新'"
@@ -206,7 +197,12 @@ onMounted(() => {
       <button class="svc-ico" title="导出为 txt" :disabled="!rows.length" @click="exportTail">
         <Download :size="12" :stroke-width="1.5" />
       </button>
-      <button class="svc-ico" title="清空缓冲" :disabled="!tailState.rows.length" @click="clearTail">
+      <button
+        class="svc-ico"
+        title="清空缓冲"
+        :disabled="!tailState.rows.length"
+        @click="clearTail"
+      >
         <Eraser :size="12" :stroke-width="1.5" />
       </button>
     </div>

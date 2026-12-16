@@ -15,9 +15,7 @@ const list = computed(() => {
   return store.transfers.filter((t) => t.status === "done");
 });
 
-const runningCount = computed(
-  () => store.transfers.filter((t) => t.status === "running").length
-);
+const runningCount = computed(() => store.transfers.filter((t) => t.status === "running").length);
 
 function cancelAll() {
   store.transfers.filter((t) => t.status === "running").forEach((t) => cancelTransfer(t.id));
@@ -32,13 +30,21 @@ function cancelAll() {
         <span v-if="runningCount" class="badge tabular">{{ runningCount }}</span>
       </template>
       <div class="segs" :class="{ 'segs-flush': embedded }">
-        <button class="seg" :class="{ 'seg-on': filter === 'all' }" @click="filter = 'all'">全部</button>
-        <button class="seg" :class="{ 'seg-on': filter === 'running' }" @click="filter = 'running'">进行中</button>
-        <button class="seg" :class="{ 'seg-on': filter === 'done' }" @click="filter = 'done'">已完成</button>
+        <button class="seg" :class="{ 'seg-on': filter === 'all' }" @click="filter = 'all'">
+          全部
+        </button>
+        <button class="seg" :class="{ 'seg-on': filter === 'running' }" @click="filter = 'running'">
+          进行中
+        </button>
+        <button class="seg" :class="{ 'seg-on': filter === 'done' }" @click="filter = 'done'">
+          已完成
+        </button>
       </div>
       <span class="grow"></span>
       <button class="link" :disabled="!runningCount" @click="cancelAll">全部取消</button>
-      <button class="link" :disabled="!store.transfers.length" @click="clearFinished">清空已完成</button>
+      <button class="link" :disabled="!store.transfers.length" @click="clearFinished">
+        清空已完成
+      </button>
     </div>
 
     <div class="scroll-y rows">
@@ -57,8 +63,12 @@ function cancelAll() {
           <span class="tpath ellipsis tabular">{{ t.target }}</span>
           <span class="tstate">
             <span v-if="t.status === 'done'" class="tag tag-success">完成</span>
-            <span v-else-if="t.status === 'failed'" class="tag tag-danger" :title="t.error">失败</span>
-            <span v-else class="tsize tabular">{{ fmtSize(t.transferred) }} / {{ fmtSize(t.size) }}</span>
+            <span v-else-if="t.status === 'failed'" class="tag tag-danger" :title="t.error"
+              >失败</span
+            >
+            <span v-else class="tsize tabular"
+              >{{ fmtSize(t.transferred) }} / {{ fmtSize(t.size) }}</span
+            >
           </span>
           <span class="tspeed tabular">
             {{ t.status === "running" ? fmtSpeed(t.speed) : labelOf(t.status) }}

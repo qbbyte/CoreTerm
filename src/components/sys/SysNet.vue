@@ -20,9 +20,7 @@ const props = defineProps<{
 }>();
 
 /** 纵轴上限：取两条线的峰值，空窗口时给 1 避免除零 */
-const peak = computed(() =>
-  Math.max(1, ...props.rxHist, ...props.txHist)
-);
+const peak = computed(() => Math.max(1, ...props.rxHist, ...props.txHist));
 
 /** 100×30 的折线点串；点少时直接画在右侧，避免半个屏幕是空白 */
 function points(series: number[]): string {
@@ -53,9 +51,7 @@ const rxArea = computed(() => area(props.rxHist));
 const txLine = computed(() => points(props.txHist));
 
 /** 峰值标注，让人一眼知道这套曲线量级 */
-const peakText = computed(() =>
-  peak.value > 1 ? `峰值 ${fmtSpeed(peak.value)}` : "峰值 —"
-);
+const peakText = computed(() => (peak.value > 1 ? `峰值 ${fmtSpeed(peak.value)}` : "峰值 —"));
 </script>
 
 <template>
@@ -81,10 +77,7 @@ const peakText = computed(() =>
     <div class="totals">
       <span class="tabular">累计 ↓ {{ fmtSize(rxTotal) }}</span>
       <span class="tabular">↑ {{ fmtSize(txTotal) }}</span>
-      <span class="legend">
-        <i class="dot rx"></i>下行
-        <i class="dot tx"></i>上行
-      </span>
+      <span class="legend"> <i class="dot rx"></i>下行 <i class="dot tx"></i>上行 </span>
     </div>
   </div>
 </template>

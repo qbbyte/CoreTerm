@@ -8,9 +8,7 @@ describe("errText", () => {
   });
 
   it("优先取后端 AppError 序列化后的 message", () => {
-    expect(errText({ kind: "notConnected", message: "会话已断开" }, "默认文案")).toBe(
-      "会话已断开"
-    );
+    expect(errText({ kind: "notConnected", message: "会话已断开" }, "默认文案")).toBe("会话已断开");
   });
 
   it("拿不到 message 时用兜底文案", () => {

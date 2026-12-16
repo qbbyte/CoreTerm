@@ -173,4 +173,3 @@ pub(crate) fn delete(id: &str) -> AppResult<Vec<SessionMeta>> {
 pub(crate) fn file_path_string() -> String {
     file_path().display().to_string()
 }
-

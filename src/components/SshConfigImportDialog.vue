@@ -160,85 +160,81 @@ watch(
     max-height="min(72vh, 640px)"
     @close="close"
   >
-      <header class="im-head">
-        <span class="im-title">从 SSH 配置导入</span>
-        <span class="im-path tabular">{{ scan?.path ?? "~/.ssh/config" }}</span>
-        <button class="close" title="关闭（Esc）" @click="close">
-          <X :size="15" :stroke-width="1.5" />
-        </button>
-      </header>
+    <header class="im-head">
+      <span class="im-title">从 SSH 配置导入</span>
+      <span class="im-path tabular">{{ scan?.path ?? "~/.ssh/config" }}</span>
+      <button class="close" title="关闭（Esc）" @click="close">
+        <X :size="15" :stroke-width="1.5" />
+      </button>
+    </header>
 
-      <div v-if="loading" class="im-state">正在读取配置…</div>
+    <div v-if="loading" class="im-state">正在读取配置…</div>
 
-      <template v-else>
-        <div v-if="scan?.warnings.length" class="im-warn">
-          <AlertTriangle :size="13" :stroke-width="1.5" />
-          <div>
-            <div v-for="(w, i) in scan.warnings" :key="i">{{ w }}</div>
-          </div>
+    <template v-else>
+      <div v-if="scan?.warnings.length" class="im-warn">
+        <AlertTriangle :size="13" :stroke-width="1.5" />
+        <div>
+          <div v-for="(w, i) in scan.warnings" :key="i">{{ w }}</div>
         </div>
+      </div>
 
-        <div v-if="hosts.length" class="im-toolbar">
-          <label class="check">
-            <input type="checkbox" :checked="allPicked" @change="toggleAll" />
-            <span>全选</span>
-          </label>
-          <span class="count tabular">
-            已选 {{ picked.length }} / {{ hosts.length }}
-            <template v-if="dupCount">· {{ dupCount }} 台已存在</template>
-          </span>
-        </div>
+      <div v-if="hosts.length" class="im-toolbar">
+        <label class="check">
+          <input type="checkbox" :checked="allPicked" @change="toggleAll" />
+          <span>全选</span>
+        </label>
+        <span class="count tabular">
+          已选 {{ picked.length }} / {{ hosts.length }}
+          <template v-if="dupCount">· {{ dupCount }} 台已存在</template>
+        </span>
+      </div>
 
-        <div class="im-list scroll-y">
-          <label
-            v-for="h in hosts"
-            :key="h.alias"
-            class="im-row"
-            :class="{ on: picked.includes(h.alias) }"
-          >
-            <input
-              type="checkbox"
-              :checked="picked.includes(h.alias)"
-              @change="toggle(h.alias)"
-            />
-            <span class="im-name ellipsis">{{ h.alias }}</span>
-            <span class="im-addr tabular">{{ h.user }}@{{ h.hostName }}:{{ h.port }}</span>
-            <span class="tags">
-              <span v-if="h.identityFile" class="tag" title="使用 IdentityFile 认证">
-                <KeyRound :size="10" :stroke-width="1.5" />
-                私钥
-              </span>
-              <span v-if="h.proxyJump" class="tag" title="经由跳板机连接">
-                <Network :size="10" :stroke-width="1.5" />
-                跳板
-              </span>
-              <span v-if="h.proxyCommand" class="tag tag-warn" title="这一版不导入 ProxyCommand">
-                代理命令
-              </span>
-              <span v-if="dupOf(h)" class="tag tag-dim">已存在</span>
+      <div class="im-list scroll-y">
+        <label
+          v-for="h in hosts"
+          :key="h.alias"
+          class="im-row"
+          :class="{ on: picked.includes(h.alias) }"
+        >
+          <input type="checkbox" :checked="picked.includes(h.alias)" @change="toggle(h.alias)" />
+          <span class="im-name ellipsis">{{ h.alias }}</span>
+          <span class="im-addr tabular">{{ h.user }}@{{ h.hostName }}:{{ h.port }}</span>
+          <span class="tags">
+            <span v-if="h.identityFile" class="tag" title="使用 IdentityFile 认证">
+              <KeyRound :size="10" :stroke-width="1.5" />
+              私钥
             </span>
-          </label>
-        </div>
+            <span v-if="h.proxyJump" class="tag" title="经由跳板机连接">
+              <Network :size="10" :stroke-width="1.5" />
+              跳板
+            </span>
+            <span v-if="h.proxyCommand" class="tag tag-warn" title="这一版不导入 ProxyCommand">
+              代理命令
+            </span>
+            <span v-if="dupOf(h)" class="tag tag-dim">已存在</span>
+          </span>
+        </label>
+      </div>
 
-        <p v-if="!hosts.length" class="im-state">
-          没有解析到可导入的主机。通配块（Host *）与 Match 块不会出现在这里。
-        </p>
+      <p v-if="!hosts.length" class="im-state">
+        没有解析到可导入的主机。通配块（Host *）与 Match 块不会出现在这里。
+      </p>
 
-        <p v-if="err" class="im-err">{{ err }}</p>
+      <p v-if="err" class="im-err">{{ err }}</p>
 
-        <p class="im-note">
-          导入后会放在「SSH Config」分组。私钥路径已展开为绝对路径；跳板机密码不会写进配置，
-          连接时从系统凭据库取。
-        </p>
-      </template>
+      <p class="im-note">
+        导入后会放在「SSH Config」分组。私钥路径已展开为绝对路径；跳板机密码不会写进配置，
+        连接时从系统凭据库取。
+      </p>
+    </template>
 
-      <footer class="im-foot">
-        <button class="btn-ghost" @click="close">取消</button>
-        <button class="btn-primary" :disabled="busy || loading || !picked.length" @click="submit">
-          <Upload :size="13" :stroke-width="1.5" />
-          {{ busy ? "导入中…" : `导入 ${picked.length} 台` }}
-        </button>
-      </footer>
+    <footer class="im-foot">
+      <button class="btn-ghost" @click="close">取消</button>
+      <button class="btn-primary" :disabled="busy || loading || !picked.length" @click="submit">
+        <Upload :size="13" :stroke-width="1.5" />
+        {{ busy ? "导入中…" : `导入 ${picked.length} 台` }}
+      </button>
+    </footer>
   </ModalDialog>
 </template>
 

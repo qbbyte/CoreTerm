@@ -25,22 +25,20 @@ const conflicts = () => store.sftp.pendingUpload?.conflicts ?? [];
     teleport
     @close="emit('close')"
   >
-        <div class="cf-head">
-          <span class="cf-title">远端已存在同名文件</span>
-        </div>
-        <div class="cf-body">
-          <p class="cf-note">
-            以下 {{ conflicts().length }} 个文件会被覆盖，原内容不可恢复。
-          </p>
-          <ul class="cf-list">
-            <li v-for="n in conflicts().slice(0, 6)" :key="n" class="ellipsis">{{ n }}</li>
-            <li v-if="conflicts().length > 6" class="cf-more">等 {{ conflicts().length }} 个</li>
-          </ul>
-        </div>
-        <div class="cf-foot">
-          <button class="mini-btn" @click="emit('close')">取消</button>
-          <button class="mini-btn" @click="emit('skip')">跳过同名</button>
-          <button class="mini-btn danger" @click="emit('overwrite')">全部覆盖</button>
-        </div>
+    <div class="cf-head">
+      <span class="cf-title">远端已存在同名文件</span>
+    </div>
+    <div class="cf-body">
+      <p class="cf-note">以下 {{ conflicts().length }} 个文件会被覆盖，原内容不可恢复。</p>
+      <ul class="cf-list">
+        <li v-for="n in conflicts().slice(0, 6)" :key="n" class="ellipsis">{{ n }}</li>
+        <li v-if="conflicts().length > 6" class="cf-more">等 {{ conflicts().length }} 个</li>
+      </ul>
+    </div>
+    <div class="cf-foot">
+      <button class="mini-btn" @click="emit('close')">取消</button>
+      <button class="mini-btn" @click="emit('skip')">跳过同名</button>
+      <button class="mini-btn danger" @click="emit('overwrite')">全部覆盖</button>
+    </div>
   </ModalDialog>
 </template>

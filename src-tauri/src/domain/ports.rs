@@ -129,7 +129,9 @@ fn parse_ss(lines: &[&str]) -> Vec<PortEntry> {
                 return None;
             }
             let (addr, port) = split_addr(parts[4]);
-            let (process, pid) = parts.get(6).map_or((String::new(), 0), |s| parse_ss_proc(s));
+            let (process, pid) = parts
+                .get(6)
+                .map_or((String::new(), 0), |s| parse_ss_proc(s));
             Some(PortEntry {
                 proto: parts[0].to_string(),
                 addr,
@@ -203,7 +205,11 @@ fn parse_ss_proc(s: &str) -> (String, u32) {
     let pid = s
         .split("pid=")
         .nth(1)
-        .map(|rest| rest.chars().take_while(char::is_ascii_digit).collect::<String>())
+        .map(|rest| {
+            rest.chars()
+                .take_while(char::is_ascii_digit)
+                .collect::<String>()
+        })
         .and_then(|digits| digits.parse().ok())
         .unwrap_or(0);
     (name, pid)

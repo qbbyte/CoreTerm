@@ -75,11 +75,7 @@ export async function saveForwards(sessionId: string, rules: ForwardRule[]) {
 
 /** 判断两条规则是不是"同一条"：同类型 + 同监听地址端口。 */
 export function sameRule(a: ForwardRule, b: ForwardRule) {
-  return (
-    a.kind === b.kind &&
-    a.bindHost === b.bindHost &&
-    a.bindPort === b.bindPort
-  );
+  return a.kind === b.kind && a.bindHost === b.bindHost && a.bindPort === b.bindPort;
 }
 
 /** 面板上的展示文案：`8080 → db:3306` / `1080 → SOCKS5` / `远端 9000 → 本机 3000` */
@@ -120,9 +116,7 @@ function toBookmark(rule: ForwardRule | Omit<ForwardRule, "id">): ForwardBookmar
 }
 
 function sameBookmark(a: ForwardBookmark, b: ForwardBookmark) {
-  return (
-    a.kind === b.kind && a.bindHost === b.bindHost && a.bindPort === b.bindPort
-  );
+  return a.kind === b.kind && a.bindHost === b.bindHost && a.bindPort === b.bindPort;
 }
 
 /** 这条规则是否已在全局收藏里 */
@@ -155,9 +149,7 @@ export function setBookmarkAuto(bookmark: ForwardBookmark, auto: boolean) {
 }
 
 export function removeBookmark(bookmark: ForwardBookmark) {
-  store.ui.forwardBookmarks = store.ui.forwardBookmarks.filter(
-    (b) => !sameBookmark(b, bookmark)
-  );
+  store.ui.forwardBookmarks = store.ui.forwardBookmarks.filter((b) => !sameBookmark(b, bookmark));
   writeForwardBookmarks(store.ui.forwardBookmarks);
 }
 
@@ -188,11 +180,7 @@ export async function openBookmarkedForwards(sessionId: string) {
     }
   }
   if (failed) {
-    pushLog(
-      "warn",
-      "转发",
-      `收藏里有 ${failed} 条规则没能自动开启（本地端口可能已被占用）`
-    );
+    pushLog("warn", "转发", `收藏里有 ${failed} 条规则没能自动开启（本地端口可能已被占用）`);
   }
   if (sessionId === store.conn.sessionId) await refreshForwards();
 }

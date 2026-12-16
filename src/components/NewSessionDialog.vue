@@ -161,7 +161,7 @@ async function copyPublicKey() {
   }
 }
 
-/** 存盘用的 proxy：不含密码，密码走系统凭据库；一跳写成 jump，多跳写 chain */function buildProxy(): ProxyConfig | null {
+/** 存盘用的 proxy：不含密码，密码走系统凭据库；一跳写成 jump，多跳写 chain */ function buildProxy(): ProxyConfig | null {
   const kind = form.value.proxyKind;
   if (kind === "direct") return null;
   if (kind === "socks5") {
@@ -255,7 +255,8 @@ watch(
       // 没表过态的会话（老数据）按当前默认值展示，保存后才落成显式选择
       autoLog: e.autoLog ?? store.ui.autoLogDefault,
       forwardAgent: !!e.forwardAgent,
-      proxyKind: proxy?.kind === "socks5" ? "socks5" : proxy && proxy.kind !== "direct" ? "jump" : "direct",
+      proxyKind:
+        proxy?.kind === "socks5" ? "socks5" : proxy && proxy.kind !== "direct" ? "jump" : "direct",
       proxyHost: proxy?.kind === "socks5" ? proxy.host : "",
       proxyPort: proxy?.kind === "socks5" ? proxy.port : 1080,
       proxyUser: "root",
@@ -348,307 +349,294 @@ async function submit() {
     class="modal-card-round"
     @close="close"
   >
-      <div class="dlg-head">
-        <span class="dlg-title">{{ isEdit ? "编辑会话" : "新建会话" }}</span>
-        <button class="close" title="关闭（Esc）" @click="close"><X :size="14" :stroke-width="1.5" /></button>
-      </div>
+    <div class="dlg-head">
+      <span class="dlg-title">{{ isEdit ? "编辑会话" : "新建会话" }}</span>
+      <button class="close" title="关闭（Esc）" @click="close">
+        <X :size="14" :stroke-width="1.5" />
+      </button>
+    </div>
 
-      <div class="dlg-body">
-        <!-- 名称与分组并排：设计稿里对话框是两列栅格，不把每项都占满一行 -->
-        <div class="row">
-          <label class="field grow">
-            <span class="label">名称</span>
-            <input
-              v-model="form.name"
-              class="input"
-              placeholder="例如 web-server-01"
-              spellcheck="false"
-              data-autofocus
-            />
-          </label>
-          <label class="field grow">
-            <span class="label">分组</span>
-            <input
-              v-model="form.group"
-              class="input"
-              list="group-hints"
-              placeholder="生产/华东/Web（可留空）"
-              spellcheck="false"
-            />
-            <datalist id="group-hints">
-              <option v-for="g in groupHints" :key="g" :value="g" />
-            </datalist>
-          </label>
-        </div>
-        <div class="row">
-          <label class="field grow">
-            <span class="label">主机</span>
-            <input v-model="form.host" class="input" placeholder="10.0.0.11" spellcheck="false" />
-          </label>
-          <label class="field port">
-            <span class="label">端口</span>
-            <input v-model.number="form.port" class="input tabular" placeholder="22" spellcheck="false" />
-          </label>
-        </div>
-        <label class="field">
-          <span class="label">用户名</span>
-          <input v-model="form.user" class="input" placeholder="root" spellcheck="false" />
+    <div class="dlg-body">
+      <!-- 名称与分组并排：设计稿里对话框是两列栅格，不把每项都占满一行 -->
+      <div class="row">
+        <label class="field grow">
+          <span class="label">名称</span>
+          <input
+            v-model="form.name"
+            class="input"
+            placeholder="例如 web-server-01"
+            spellcheck="false"
+            data-autofocus
+          />
         </label>
+        <label class="field grow">
+          <span class="label">分组</span>
+          <input
+            v-model="form.group"
+            class="input"
+            list="group-hints"
+            placeholder="生产/华东/Web（可留空）"
+            spellcheck="false"
+          />
+          <datalist id="group-hints">
+            <option v-for="g in groupHints" :key="g" :value="g" />
+          </datalist>
+        </label>
+      </div>
+      <div class="row">
+        <label class="field grow">
+          <span class="label">主机</span>
+          <input v-model="form.host" class="input" placeholder="10.0.0.11" spellcheck="false" />
+        </label>
+        <label class="field port">
+          <span class="label">端口</span>
+          <input
+            v-model.number="form.port"
+            class="input tabular"
+            placeholder="22"
+            spellcheck="false"
+          />
+        </label>
+      </div>
+      <label class="field">
+        <span class="label">用户名</span>
+        <input v-model="form.user" class="input" placeholder="root" spellcheck="false" />
+      </label>
 
-        <!-- 连接途径：默认收起，只有需要时才占版面 -->
-        <details class="adv" :open="proxyOpen" @toggle="proxyOpen = ($event.target as HTMLDetailsElement).open">
-          <summary>
-            <ChevronRight :size="12" :stroke-width="2" class="adv-arrow" />
-            <span>经由代理 / 跳板机</span>
-            <span class="adv-state">{{
-              form.proxyKind === "direct"
-                ? "直连"
-                : form.proxyKind === "socks5"
-                  ? "SOCKS5"
-                  : form.hops.length > 1
-                    ? `跳板链 ${form.hops.length} 跳`
-                    : "跳板机"
-            }}</span>
-          </summary>
-          <div class="adv-body">
-            <div class="seg">
-              <button
-                :class="{ on: form.proxyKind === 'direct' }"
-                @click="setProxyKind('direct')"
-              >
-                直连
-              </button>
-              <button
-                :class="{ on: form.proxyKind === 'socks5' }"
-                @click="setProxyKind('socks5')"
-              >
-                SOCKS5
-              </button>
-              <button
-                :class="{ on: form.proxyKind === 'jump' }"
-                @click="setProxyKind('jump')"
-              >
-                跳板机
-              </button>
+      <!-- 连接途径：默认收起，只有需要时才占版面 -->
+      <details
+        class="adv"
+        :open="proxyOpen"
+        @toggle="proxyOpen = ($event.target as HTMLDetailsElement).open"
+      >
+        <summary>
+          <ChevronRight :size="12" :stroke-width="2" class="adv-arrow" />
+          <span>经由代理 / 跳板机</span>
+          <span class="adv-state">{{
+            form.proxyKind === "direct"
+              ? "直连"
+              : form.proxyKind === "socks5"
+                ? "SOCKS5"
+                : form.hops.length > 1
+                  ? `跳板链 ${form.hops.length} 跳`
+                  : "跳板机"
+          }}</span>
+        </summary>
+        <div class="adv-body">
+          <div class="seg">
+            <button :class="{ on: form.proxyKind === 'direct' }" @click="setProxyKind('direct')">
+              直连
+            </button>
+            <button :class="{ on: form.proxyKind === 'socks5' }" @click="setProxyKind('socks5')">
+              SOCKS5
+            </button>
+            <button :class="{ on: form.proxyKind === 'jump' }" @click="setProxyKind('jump')">
+              跳板机
+            </button>
+          </div>
+
+          <template v-if="form.proxyKind === 'socks5'">
+            <div class="row">
+              <label class="field grow">
+                <span class="label">代理地址</span>
+                <input
+                  v-model="form.proxyHost"
+                  class="input"
+                  placeholder="10.0.0.9"
+                  spellcheck="false"
+                />
+              </label>
+              <label class="field port">
+                <span class="label">端口</span>
+                <input v-model.number="form.proxyPort" class="input tabular" spellcheck="false" />
+              </label>
             </div>
+          </template>
 
-            <template v-if="form.proxyKind === 'socks5'">
+          <!-- 跳板链：列表从上到下就是从外到里，第一跳由本机直连 -->
+          <template v-if="form.proxyKind === 'jump'">
+            <div v-for="(h, i) in form.hops" :key="i" class="hop">
+              <div class="hop-head">
+                <span class="hop-idx">{{ i + 1 }}</span>
+                <span class="hop-name">
+                  第 {{ i + 1 }} 跳
+                  <em>{{ i === 0 ? "本机直连" : `经由第 ${i} 跳转入` }}</em>
+                </span>
+                <button
+                  v-if="form.hops.length > 1"
+                  class="hop-del"
+                  title="删除这一跳"
+                  @click="removeHop(i)"
+                >
+                  <X :size="12" :stroke-width="1.5" />
+                </button>
+              </div>
               <div class="row">
                 <label class="field grow">
-                  <span class="label">代理地址</span>
-                  <input
-                    v-model="form.proxyHost"
-                    class="input"
-                    placeholder="10.0.0.9"
-                    spellcheck="false"
-                  />
+                  <span class="label">地址</span>
+                  <input v-model="h.host" class="input" placeholder="10.0.0.9" spellcheck="false" />
                 </label>
                 <label class="field port">
                   <span class="label">端口</span>
-                  <input
-                    v-model.number="form.proxyPort"
-                    class="input tabular"
-                    spellcheck="false"
-                  />
+                  <input v-model.number="h.port" class="input tabular" spellcheck="false" />
                 </label>
               </div>
-            </template>
-
-            <!-- 跳板链：列表从上到下就是从外到里，第一跳由本机直连 -->
-            <template v-if="form.proxyKind === 'jump'">
-              <div v-for="(h, i) in form.hops" :key="i" class="hop">
-                <div class="hop-head">
-                  <span class="hop-idx">{{ i + 1 }}</span>
-                  <span class="hop-name">
-                    第 {{ i + 1 }} 跳
-                    <em>{{ i === 0 ? "本机直连" : `经由第 ${i} 跳转入` }}</em>
-                  </span>
-                  <button
-                    v-if="form.hops.length > 1"
-                    class="hop-del"
-                    title="删除这一跳"
-                    @click="removeHop(i)"
-                  >
-                    <X :size="12" :stroke-width="1.5" />
-                  </button>
-                </div>
-                <div class="row">
-                  <label class="field grow">
-                    <span class="label">地址</span>
-                    <input
-                      v-model="h.host"
-                      class="input"
-                      placeholder="10.0.0.9"
-                      spellcheck="false"
-                    />
-                  </label>
-                  <label class="field port">
-                    <span class="label">端口</span>
-                    <input v-model.number="h.port" class="input tabular" spellcheck="false" />
-                  </label>
-                </div>
-                <div class="row">
-                  <label class="field grow">
-                    <span class="label">用户名</span>
-                    <input v-model="h.user" class="input" spellcheck="false" />
-                  </label>
-                  <label class="field grow">
-                    <span class="label">密码</span>
-                    <input
-                      v-model="h.password"
-                      class="input"
-                      type="password"
-                      placeholder="私钥认证可留空"
-                      spellcheck="false"
-                    />
-                  </label>
-                </div>
-                <label class="field">
-                  <span class="label">私钥（填了就走公钥认证）</span>
-                  <div class="key-row">
-                    <input
-                      v-model="h.keyPath"
-                      class="input"
-                      placeholder="C:\Users\you\.ssh\id_ed25519"
-                      spellcheck="false"
-                    />
-                    <button class="pick" title="选择私钥" @click="pickKey('proxy', i)">
-                      <FolderOpen :size="13" :stroke-width="1.5" />
-                    </button>
-                  </div>
+              <div class="row">
+                <label class="field grow">
+                  <span class="label">用户名</span>
+                  <input v-model="h.user" class="input" spellcheck="false" />
                 </label>
-                <label v-if="h.keyPath.trim()" class="field">
-                  <span class="label">私钥口令（加密私钥才需要）</span>
+                <label class="field grow">
+                  <span class="label">密码</span>
                   <input
-                    v-model="h.passphrase"
+                    v-model="h.password"
                     class="input"
                     type="password"
-                    placeholder="可留空"
+                    placeholder="私钥认证可留空"
                     spellcheck="false"
                   />
                 </label>
-                <label v-if="!h.keyPath.trim()" class="check">
-                  <input v-model="h.savePassword" type="checkbox" />
-                  <span>记住这一跳的密码（存入系统凭据库）</span>
-                </label>
-                <label v-else class="check">
-                  <input v-model="h.savePassphrase" type="checkbox" />
-                  <span>记住这一跳的私钥口令（按私钥路径存入系统凭据库）</span>
-                </label>
               </div>
-              <button class="hop-add" @click="addHop">
-                <Plus :size="12" :stroke-width="1.5" />
-                添加一跳
-              </button>
+              <label class="field">
+                <span class="label">私钥（填了就走公钥认证）</span>
+                <div class="key-row">
+                  <input
+                    v-model="h.keyPath"
+                    class="input"
+                    placeholder="C:\Users\you\.ssh\id_ed25519"
+                    spellcheck="false"
+                  />
+                  <button class="pick" title="选择私钥" @click="pickKey('proxy', i)">
+                    <FolderOpen :size="13" :stroke-width="1.5" />
+                  </button>
+                </div>
+              </label>
+              <label v-if="h.keyPath.trim()" class="field">
+                <span class="label">私钥口令（加密私钥才需要）</span>
+                <input
+                  v-model="h.passphrase"
+                  class="input"
+                  type="password"
+                  placeholder="可留空"
+                  spellcheck="false"
+                />
+              </label>
+              <label v-if="!h.keyPath.trim()" class="check">
+                <input v-model="h.savePassword" type="checkbox" />
+                <span>记住这一跳的密码（存入系统凭据库）</span>
+              </label>
+              <label v-else class="check">
+                <input v-model="h.savePassphrase" type="checkbox" />
+                <span>记住这一跳的私钥口令（按私钥路径存入系统凭据库）</span>
+              </label>
+            </div>
+            <button class="hop-add" @click="addHop">
+              <Plus :size="12" :stroke-width="1.5" />
+              添加一跳
+            </button>
+          </template>
+
+          <p class="note">
+            <template v-if="form.proxyKind === 'socks5'">
+              先连代理再由它连目标；只支持无认证的 SOCKS5。
             </template>
-
-            <p class="note">
-              <template v-if="form.proxyKind === 'socks5'">
-                先连代理再由它连目标；只支持无认证的 SOCKS5。
-              </template>
-              <template v-else>
-                逐跳登录，每一跳都从上一条通道里连下一跳；每台机器的指纹各按自己的记录校验。
-              </template>
-            </p>
-          </div>
-        </details>
-
-        <div class="field">
-          <span class="label">认证方式</span>
-          <div class="seg">
-            <button
-              :class="{ on: form.authType === 'password' }"
-              @click="form.authType = 'password'"
-            >
-              密码
-            </button>
-            <button :class="{ on: form.authType === 'key' }" @click="form.authType = 'key'">
-              私钥
-            </button>
-            <button :class="{ on: form.authType === 'agent' }" @click="form.authType = 'agent'">
-              ssh-agent
-            </button>
-          </div>
+            <template v-else>
+              逐跳登录，每一跳都从上一条通道里连下一跳；每台机器的指纹各按自己的记录校验。
+            </template>
+          </p>
         </div>
+      </details>
 
-        <p v-if="form.authType === 'agent'" class="note">
-          由系统 ssh-agent 提供密钥，连接时依次尝试它里面的身份。Windows 需先启动「OpenSSH
-          Authentication Agent」服务并 <code>ssh-add</code>；macOS / Linux 用 ssh-agent 或
-          1Password 这类兼容 agent。
-        </p>
-
-        <label v-if="form.authType === 'key'" class="field">
-          <span class="label">私钥文件</span>
-          <div class="key-row">
-            <input
-              v-model="form.keyPath"
-              class="input"
-              placeholder="C:\Users\you\.ssh\id_ed25519"
-              spellcheck="false"
-            />
-            <button class="pick" title="选择私钥文件" @click="pickKey('host')">
-              <FolderOpen :size="13" :stroke-width="1.5" />
-            </button>
-            <button
-              class="pick"
-              :disabled="keyBusy"
-              title="在应用密钥目录生成一把 ed25519 密钥"
-              @click="generateKey"
-            >
-              <KeyRound :size="13" :stroke-width="1.5" />
-            </button>
-          </div>
-        </label>
-
-        <div v-if="form.authType === 'key' && keyInfo" class="key-preview">
-          <span class="fp mono ellipsis" :title="keyInfo.privatePath">{{ keyInfo.fingerprint }}</span>
-          <button class="mini" @click="copyPublicKey">
-            <component :is="keyCopied ? Check : Copy" :size="11" :stroke-width="1.5" />
-            {{ keyCopied ? "已复制" : "复制公钥" }}
+      <div class="field">
+        <span class="label">认证方式</span>
+        <div class="seg">
+          <button :class="{ on: form.authType === 'password' }" @click="form.authType = 'password'">
+            密码
+          </button>
+          <button :class="{ on: form.authType === 'key' }" @click="form.authType = 'key'">
+            私钥
+          </button>
+          <button :class="{ on: form.authType === 'agent' }" @click="form.authType = 'agent'">
+            ssh-agent
           </button>
         </div>
-
-        <label v-if="form.authType !== 'agent'" class="check">
-          <input v-model="form.savePassword" type="checkbox" />
-          <span v-if="form.authType === 'password'">记住密码（存入系统凭据库，连接成功后写入）</span>
-          <span v-else>记住登录密码（两步认证的第二因子，连接成功后写入系统凭据库）</span>
-        </label>
-
-        <label class="check">
-          <input v-model="form.forwardAgent" type="checkbox" />
-          <span>转发 ssh-agent（ForwardAgent）：远端可直接用本机 agent 里的密钥</span>
-        </label>
-
-        <label class="check">
-          <input v-model="form.autoLog" type="checkbox" />
-          <span>自动记录终端输出（原始字节落盘，含颜色）</span>
-        </label>
-
-        <p v-if="err" class="err">{{ err }}</p>
-        <p class="note">
-          <template v-if="form.authType === 'password'">
-            不勾选则每次连接都要输入密码。勾选后密码交给 Windows 凭据管理器托管，不会写进
-            sessions.json。
-          </template>
-          <template v-else-if="form.authType === 'key'">
-            私钥口令（如果有）在连接时输入，勾选钥匙按钮可交给系统凭据库托管。钥匙按钮会
-            生成一把 ed25519 到应用密钥目录；公钥可在上方直接复制，或到「设置 → 密钥」里
-            查看并部署到远端。服务器若要求「公钥 + 密码」两步认证，连接栏里另有密码框
-            填第二因子。
-          </template>
-          <template v-else>
-            私钥和口令都由 agent 保管，应用里不留任何私钥副本。
-          </template>
-          自动记录会把每次连接的终端输出写成 logs 目录下的一个文件，不自动清理。
-        </p>
       </div>
 
-      <div class="dlg-foot">
-        <button class="btn-ghost" @click="close">取消</button>
-        <button class="btn-primary" :disabled="busy" @click="submit">
-          {{ busy ? "保存中…" : "保存" }}
+      <p v-if="form.authType === 'agent'" class="note">
+        由系统 ssh-agent 提供密钥，连接时依次尝试它里面的身份。Windows 需先启动「OpenSSH
+        Authentication Agent」服务并 <code>ssh-add</code>；macOS / Linux 用 ssh-agent 或 1Password
+        这类兼容 agent。
+      </p>
+
+      <label v-if="form.authType === 'key'" class="field">
+        <span class="label">私钥文件</span>
+        <div class="key-row">
+          <input
+            v-model="form.keyPath"
+            class="input"
+            placeholder="C:\Users\you\.ssh\id_ed25519"
+            spellcheck="false"
+          />
+          <button class="pick" title="选择私钥文件" @click="pickKey('host')">
+            <FolderOpen :size="13" :stroke-width="1.5" />
+          </button>
+          <button
+            class="pick"
+            :disabled="keyBusy"
+            title="在应用密钥目录生成一把 ed25519 密钥"
+            @click="generateKey"
+          >
+            <KeyRound :size="13" :stroke-width="1.5" />
+          </button>
+        </div>
+      </label>
+
+      <div v-if="form.authType === 'key' && keyInfo" class="key-preview">
+        <span class="fp mono ellipsis" :title="keyInfo.privatePath">{{ keyInfo.fingerprint }}</span>
+        <button class="mini" @click="copyPublicKey">
+          <component :is="keyCopied ? Check : Copy" :size="11" :stroke-width="1.5" />
+          {{ keyCopied ? "已复制" : "复制公钥" }}
         </button>
       </div>
+
+      <label v-if="form.authType !== 'agent'" class="check">
+        <input v-model="form.savePassword" type="checkbox" />
+        <span v-if="form.authType === 'password'">记住密码（存入系统凭据库，连接成功后写入）</span>
+        <span v-else>记住登录密码（两步认证的第二因子，连接成功后写入系统凭据库）</span>
+      </label>
+
+      <label class="check">
+        <input v-model="form.forwardAgent" type="checkbox" />
+        <span>转发 ssh-agent（ForwardAgent）：远端可直接用本机 agent 里的密钥</span>
+      </label>
+
+      <label class="check">
+        <input v-model="form.autoLog" type="checkbox" />
+        <span>自动记录终端输出（原始字节落盘，含颜色）</span>
+      </label>
+
+      <p v-if="err" class="err">{{ err }}</p>
+      <p class="note">
+        <template v-if="form.authType === 'password'">
+          不勾选则每次连接都要输入密码。勾选后密码交给 Windows 凭据管理器托管，不会写进
+          sessions.json。
+        </template>
+        <template v-else-if="form.authType === 'key'">
+          私钥口令（如果有）在连接时输入，勾选钥匙按钮可交给系统凭据库托管。钥匙按钮会 生成一把
+          ed25519 到应用密钥目录；公钥可在上方直接复制，或到「设置 → 密钥」里
+          查看并部署到远端。服务器若要求「公钥 + 密码」两步认证，连接栏里另有密码框 填第二因子。
+        </template>
+        <template v-else> 私钥和口令都由 agent 保管，应用里不留任何私钥副本。 </template>
+        自动记录会把每次连接的终端输出写成 logs 目录下的一个文件，不自动清理。
+      </p>
+    </div>
+
+    <div class="dlg-foot">
+      <button class="btn-ghost" @click="close">取消</button>
+      <button class="btn-primary" :disabled="busy" @click="submit">
+        {{ busy ? "保存中…" : "保存" }}
+      </button>
+    </div>
   </ModalDialog>
 </template>
 
@@ -1026,4 +1014,3 @@ async function submit() {
   cursor: not-allowed;
 }
 </style>
-

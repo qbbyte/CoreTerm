@@ -92,8 +92,8 @@ const emit = defineEmits<{
         <span class="hk-v mono fp">{{ mismatch.fingerprint }}</span>
       </div>
       <p class="hk-note">
-        可能原因：服务器重装、密钥轮换，或中间人攻击。确认无误后才能重新信任。
-        旧记录来自系统 ~/.ssh/known_hosts 时，应用不会改动该文件，只在自己的记录里覆盖它。
+        可能原因：服务器重装、密钥轮换，或中间人攻击。确认无误后才能重新信任。 旧记录来自系统
+        ~/.ssh/known_hosts 时，应用不会改动该文件，只在自己的记录里覆盖它。
       </p>
     </div>
     <div class="hk-foot">

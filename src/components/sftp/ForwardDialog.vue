@@ -160,9 +160,7 @@ async function submit() {
   if (busy.value || !connected.value) return;
   err.value = "";
   if (!portOk(bindPort.value)) {
-    err.value = isRemote.value
-      ? "远端端口要填 1–65535 的整数"
-      : "本地端口要填 1–65535 的整数";
+    err.value = isRemote.value ? "远端端口要填 1–65535 的整数" : "本地端口要填 1–65535 的整数";
     return;
   }
   if (kind.value !== "dynamic" && (!destHost.value.trim() || !destPort.value)) {
@@ -170,9 +168,7 @@ async function submit() {
     return;
   }
   if (kind.value !== "dynamic" && !portOk(destPort.value)) {
-    err.value = isRemote.value
-      ? "本机端口要填 1–65535 的整数"
-      : "目标端口要填 1–65535 的整数";
+    err.value = isRemote.value ? "本机端口要填 1–65535 的整数" : "目标端口要填 1–65535 的整数";
     return;
   }
   if (runningSame.value) {
@@ -272,231 +268,216 @@ onMounted(() => {
 
 <template>
   <component :is="embedded ? 'div' : ModalDialog" v-bind="shell">
-      <div
-        class="fw"
-        :class="{ 'modal-card modal-card-glass': !embedded, 'fw-inline': embedded }"
-        role="dialog"
-        :aria-modal="!embedded"
-        aria-label="端口转发"
-        @contextmenu.prevent
-      >
-        <header class="fw-head">
-          <ArrowRightLeft :size="14" :stroke-width="1.5" />
-          <span class="fw-title">端口转发</span>
-          <span class="fw-sub mono ellipsis">{{ store.conn.banner || "未连接" }}</span>
-          <span class="grow"></span>
-          <button
-            v-if="embedded"
-            class="fw-x"
-            title="浮到独立窗口（面板窄时看得更全）"
-            @click="store.forwardOpen = true"
+    <div
+      class="fw"
+      :class="{ 'modal-card modal-card-glass': !embedded, 'fw-inline': embedded }"
+      role="dialog"
+      :aria-modal="!embedded"
+      aria-label="端口转发"
+      @contextmenu.prevent
+    >
+      <header class="fw-head">
+        <ArrowRightLeft :size="14" :stroke-width="1.5" />
+        <span class="fw-title">端口转发</span>
+        <span class="fw-sub mono ellipsis">{{ store.conn.banner || "未连接" }}</span>
+        <span class="grow"></span>
+        <button
+          v-if="embedded"
+          class="fw-x"
+          title="浮到独立窗口（面板窄时看得更全）"
+          @click="store.forwardOpen = true"
+        >
+          <Maximize2 :size="13" :stroke-width="1.5" />
+        </button>
+        <button v-if="!embedded" class="fw-x" title="关闭（Esc）" @click="close">
+          <X :size="14" :stroke-width="1.5" />
+        </button>
+      </header>
+
+      <div class="fw-body">
+        <p v-if="!connected" class="fw-hint">
+          转发要跑在已有连接上，先连一台主机；下面的表单可以先填好。
+        </p>
+
+        <ul v-if="store.forwards.length" class="fw-list">
+          <li
+            v-for="f in store.forwards"
+            :key="f.id"
+            class="fw-item"
+            :class="{ 'is-failed': stopErr[f.id] }"
+            :title="
+              stopErr[f.id]
+                ? `${forwardLabel(f)}\n${stopErr[f.id]}\n点一下把这四条参数抄回表单`
+                : `${forwardLabel(f)}\n点一下把这四条参数抄回表单`
+            "
+            @click="fillFrom(f)"
           >
-            <Maximize2 :size="13" :stroke-width="1.5" />
-          </button>
-          <button v-if="!embedded" class="fw-x" title="关闭（Esc）" @click="close">
-            <X :size="14" :stroke-width="1.5" />
-          </button>
-        </header>
-
-        <div class="fw-body">
-          <p v-if="!connected" class="fw-hint">
-            转发要跑在已有连接上，先连一台主机；下面的表单可以先填好。
-          </p>
-
-          <ul v-if="store.forwards.length" class="fw-list">
-            <li
-              v-for="f in store.forwards"
-              :key="f.id"
-              class="fw-item"
-              :class="{ 'is-failed': stopErr[f.id] }"
-              :title="
-                stopErr[f.id]
-                  ? `${forwardLabel(f)}\n${stopErr[f.id]}\n点一下把这四条参数抄回表单`
-                  : `${forwardLabel(f)}\n点一下把这四条参数抄回表单`
-              "
-              @click="fillFrom(f)"
+            <span class="fw-kind" :class="f.kind">{{ forwardKindLabel(f.kind) }}</span>
+            <span class="fw-rule mono ellipsis">{{ forwardLabel(f) }}</span>
+            <span
+              v-if="stopErr[f.id]"
+              class="fw-fail"
+              role="img"
+              :aria-label="stopErr[f.id]"
+              :title="stopErr[f.id]"
             >
-              <span class="fw-kind" :class="f.kind">{{
-                forwardKindLabel(f.kind)
-              }}</span>
-              <span class="fw-rule mono ellipsis">{{ forwardLabel(f) }}</span>
-              <span
-                v-if="stopErr[f.id]"
-                class="fw-fail"
-                role="img"
-                :aria-label="stopErr[f.id]"
-                :title="stopErr[f.id]"
-              >
-                <TriangleAlert :size="12" :stroke-width="1.5" />
-              </span>
-              <button
-                class="fw-keep"
-                :class="{ on: isBookmarked(f) }"
-                :title="
-                  isBookmarked(f)
-                    ? '从全局收藏里移除'
-                    : '加入全局收藏（跨会话，可在下面勾选连上就开）'
-                "
-                @click.stop="toggleBookmark(f)"
-              >
-                <Star :size="12" :stroke-width="1.5" />
-              </button>
-              <button
-                class="fw-stop"
-                title="停止这条转发（规则保留，可再点开始转发）"
-                :disabled="stopping === f.id"
-                @click.stop="stop(f.id)"
-              >
-                <LoaderCircle
-                  v-if="stopping === f.id"
-                  :size="12"
-                  :stroke-width="1.5"
-                  class="fw-spin"
+              <TriangleAlert :size="12" :stroke-width="1.5" />
+            </span>
+            <button
+              class="fw-keep"
+              :class="{ on: isBookmarked(f) }"
+              :title="
+                isBookmarked(f)
+                  ? '从全局收藏里移除'
+                  : '加入全局收藏（跨会话，可在下面勾选连上就开）'
+              "
+              @click.stop="toggleBookmark(f)"
+            >
+              <Star :size="12" :stroke-width="1.5" />
+            </button>
+            <button
+              class="fw-stop"
+              title="停止这条转发（规则保留，可再点开始转发）"
+              :disabled="stopping === f.id"
+              @click.stop="stop(f.id)"
+            >
+              <LoaderCircle
+                v-if="stopping === f.id"
+                :size="12"
+                :stroke-width="1.5"
+                class="fw-spin"
+              />
+              <CircleStop v-else :size="12" :stroke-width="1.5" />
+            </button>
+          </li>
+        </ul>
+        <p v-else-if="connected" class="fw-empty">还没有转发规则，填下面的表单开一条。</p>
+
+        <div v-if="store.ui.forwardBookmarks.length" class="fw-saved">
+          <div class="fw-saved-head">
+            全局收藏
+            <span class="fw-saved-n">{{ store.ui.forwardBookmarks.length }}</span>
+            <span class="fw-saved-tip">勾选「连上开」后，任何连接建立都会尝试开一次</span>
+          </div>
+          <ul class="fw-list">
+            <li
+              v-for="b in store.ui.forwardBookmarks"
+              :key="`${b.kind}-${b.bindHost}-${b.bindPort}`"
+            >
+              <label class="fw-auto" :title="b.auto ? '已设为连上就开' : '连上不自动开启'">
+                <input
+                  type="checkbox"
+                  :checked="b.auto"
+                  @change="toggleAuto(b, ($event.target as HTMLInputElement).checked)"
                 />
-                <CircleStop v-else :size="12" :stroke-width="1.5" />
+                <span>连上开</span>
+              </label>
+              <span class="fw-kind" :class="b.kind">{{ forwardKindLabel(b.kind) }}</span>
+              <span class="fw-rule mono ellipsis">{{ bookmarkLabel(b) }}</span>
+              <button class="fw-stop" title="从收藏里移除" @click="removeBookmark(b)">
+                <X :size="12" :stroke-width="1.5" />
               </button>
             </li>
           </ul>
-          <p v-else-if="connected" class="fw-empty">
-            还没有转发规则，填下面的表单开一条。
-          </p>
+        </div>
 
-          <div v-if="store.ui.forwardBookmarks.length" class="fw-saved">
-            <div class="fw-saved-head">
-              全局收藏
-              <span class="fw-saved-n">{{ store.ui.forwardBookmarks.length }}</span>
-              <span class="fw-saved-tip">勾选「连上开」后，任何连接建立都会尝试开一次</span>
-            </div>
-            <ul class="fw-list">
-              <li
-                v-for="b in store.ui.forwardBookmarks"
-                :key="`${b.kind}-${b.bindHost}-${b.bindPort}`"
-              >
-                <label class="fw-auto" :title="b.auto ? '已设为连上就开' : '连上不自动开启'">
-                  <input
-                    type="checkbox"
-                    :checked="b.auto"
-                    @change="toggleAuto(b, ($event.target as HTMLInputElement).checked)"
-                  />
-                  <span>连上开</span>
-                </label>
-                <span class="fw-kind" :class="b.kind">{{ forwardKindLabel(b.kind) }}</span>
-                <span class="fw-rule mono ellipsis">{{ bookmarkLabel(b) }}</span>
-                <button class="fw-stop" title="从收藏里移除" @click="removeBookmark(b)">
-                  <X :size="12" :stroke-width="1.5" />
-                </button>
-              </li>
-            </ul>
+        <div v-if="sessionId && saved.length" class="fw-saved">
+          <div class="fw-saved-head">
+            下次连接自动开启
+            <span class="fw-saved-n">{{ saved.length }}</span>
+          </div>
+          <ul class="fw-list">
+            <li v-for="(r, i) in saved" :key="`${r.kind}-${r.bindHost}-${r.bindPort}`">
+              <span class="fw-kind" :class="r.kind">{{ forwardKindLabel(r.kind) }}</span>
+              <span class="fw-rule mono ellipsis">{{ forwardLabel(r) }}</span>
+              <button class="fw-stop" title="从会话里删掉这条规则" @click="removeSaved(i)">
+                <X :size="12" :stroke-width="1.5" />
+              </button>
+            </li>
+          </ul>
+        </div>
+
+        <div class="fw-form" @keydown.enter="onFormEnter">
+          <div class="fw-seg">
+            <button :class="{ on: kind === 'local' }" @click="kind = 'local'">本地 -L</button>
+            <button :class="{ on: kind === 'dynamic' }" @click="kind = 'dynamic'">动态 -D</button>
+            <button :class="{ on: kind === 'remote' }" @click="kind = 'remote'">远程 -R</button>
           </div>
 
-          <div v-if="sessionId && saved.length" class="fw-saved">
-            <div class="fw-saved-head">
-              下次连接自动开启
-              <span class="fw-saved-n">{{ saved.length }}</span>
-            </div>
-            <ul class="fw-list">
-              <li v-for="(r, i) in saved" :key="`${r.kind}-${r.bindHost}-${r.bindPort}`">
-                <span class="fw-kind" :class="r.kind">{{ forwardKindLabel(r.kind) }}</span>
-                <span class="fw-rule mono ellipsis">{{ forwardLabel(r) }}</span>
-                <button class="fw-stop" title="从会话里删掉这条规则" @click="removeSaved(i)">
-                  <X :size="12" :stroke-width="1.5" />
-                </button>
-              </li>
-            </ul>
-          </div>
-
-          <div class="fw-form" @keydown.enter="onFormEnter">
-            <div class="fw-seg">
-              <button :class="{ on: kind === 'local' }" @click="kind = 'local'">
-                本地 -L
-              </button>
-              <button :class="{ on: kind === 'dynamic' }" @click="kind = 'dynamic'">
-                动态 -D
-              </button>
-              <button :class="{ on: kind === 'remote' }" @click="kind = 'remote'">
-                远程 -R
-              </button>
-            </div>
-
-            <div class="fw-fields">
-              <div class="fw-row">
-                <label class="fw-field grow">
-                  <span class="fw-label">{{ bindLabel }}</span>
-                  <input v-model="bindHost" class="fw-input mono" spellcheck="false" />
-                </label>
-                <label class="fw-field port">
-                  <span class="fw-label">{{ bindPortLabel }}</span>
-                  <input
-                    v-model.number="bindPort"
-                    class="fw-input mono tabular"
-                    placeholder="8080"
-                    spellcheck="false"
-                  />
-                </label>
-              </div>
-
-              <div v-if="kind !== 'dynamic'" class="fw-row">
-                <label class="fw-field grow">
-                  <span class="fw-label">{{ destLabel }}</span>
-                  <input
-                    v-model="destHost"
-                    class="fw-input mono"
-                    placeholder="127.0.0.1"
-                    spellcheck="false"
-                  />
-                </label>
-                <label class="fw-field port">
-                  <span class="fw-label">{{ destPortLabel }}</span>
-                  <input
-                    v-model.number="destPort"
-                    class="fw-input mono tabular"
-                    placeholder="3306"
-                    spellcheck="false"
-                  />
-                </label>
-              </div>
-            </div>
-            <p v-if="kind === 'dynamic'" class="fw-tip">
-              开好后把应用代理指向
-              <code class="mono">socks5://127.0.0.1:{{ bindPort || 1080 }}</code>
-            </p>
-            <p v-else-if="kind === 'remote'" class="fw-tip">
-              任何连到远端
-              <code class="mono">{{ bindHost || "127.0.0.1" }}:{{ bindPort || 9000 }}</code>
-              的流量，都会经这条 SSH 转到本机
-              <code class="mono">{{ destHost || "127.0.0.1" }}:{{ destPort || 3000 }}</code>
-            </p>
-
-            <p v-if="err" class="fw-err">{{ err }}</p>
-
-            <div class="fw-actions">
-              <button
-                class="fw-btn primary"
-                :disabled="!connected || busy"
-                :title="!connected ? '先连接一台主机' : '开始转发（Enter）'"
-                @click="submit"
-              >
-                <LoaderCircle
-                  v-if="busy"
-                  :size="12"
-                  :stroke-width="1.5"
-                  class="fw-spin"
+          <div class="fw-fields">
+            <div class="fw-row">
+              <label class="fw-field grow">
+                <span class="fw-label">{{ bindLabel }}</span>
+                <input v-model="bindHost" class="fw-input mono" spellcheck="false" />
+              </label>
+              <label class="fw-field port">
+                <span class="fw-label">{{ bindPortLabel }}</span>
+                <input
+                  v-model.number="bindPort"
+                  class="fw-input mono tabular"
+                  placeholder="8080"
+                  spellcheck="false"
                 />
-                <Plus v-else :size="12" :stroke-width="1.5" />
-                <span>{{ busy ? "开启中…" : "开始转发" }}</span>
-              </button>
-              <span class="grow"></span>
-              <label class="fw-persist">
-                <input v-model="persist" type="checkbox" />
-                <span>加入收藏，连上就开</span>
               </label>
             </div>
-            <span class="fw-note">
-              默认只监听回环地址；填 0.0.0.0 会把端口暴露到对应机器的所有网卡
-            </span>
+
+            <div v-if="kind !== 'dynamic'" class="fw-row">
+              <label class="fw-field grow">
+                <span class="fw-label">{{ destLabel }}</span>
+                <input
+                  v-model="destHost"
+                  class="fw-input mono"
+                  placeholder="127.0.0.1"
+                  spellcheck="false"
+                />
+              </label>
+              <label class="fw-field port">
+                <span class="fw-label">{{ destPortLabel }}</span>
+                <input
+                  v-model.number="destPort"
+                  class="fw-input mono tabular"
+                  placeholder="3306"
+                  spellcheck="false"
+                />
+              </label>
+            </div>
           </div>
+          <p v-if="kind === 'dynamic'" class="fw-tip">
+            开好后把应用代理指向
+            <code class="mono">socks5://127.0.0.1:{{ bindPort || 1080 }}</code>
+          </p>
+          <p v-else-if="kind === 'remote'" class="fw-tip">
+            任何连到远端
+            <code class="mono">{{ bindHost || "127.0.0.1" }}:{{ bindPort || 9000 }}</code>
+            的流量，都会经这条 SSH 转到本机
+            <code class="mono">{{ destHost || "127.0.0.1" }}:{{ destPort || 3000 }}</code>
+          </p>
+
+          <p v-if="err" class="fw-err">{{ err }}</p>
+
+          <div class="fw-actions">
+            <button
+              class="fw-btn primary"
+              :disabled="!connected || busy"
+              :title="!connected ? '先连接一台主机' : '开始转发（Enter）'"
+              @click="submit"
+            >
+              <LoaderCircle v-if="busy" :size="12" :stroke-width="1.5" class="fw-spin" />
+              <Plus v-else :size="12" :stroke-width="1.5" />
+              <span>{{ busy ? "开启中…" : "开始转发" }}</span>
+            </button>
+            <span class="grow"></span>
+            <label class="fw-persist">
+              <input v-model="persist" type="checkbox" />
+              <span>加入收藏，连上就开</span>
+            </label>
+          </div>
+          <span class="fw-note">
+            默认只监听回环地址；填 0.0.0.0 会把端口暴露到对应机器的所有网卡
+          </span>
         </div>
       </div>
+    </div>
   </component>
 </template>
 
@@ -680,8 +661,11 @@ onMounted(() => {
 /* 浮层版用带高光边的玻璃：背后是终端，需要一点分离感 */
 .fw:not(.fw-inline) {
   background: var(--glass-specular), var(--glass-bg-elevated);
-  box-shadow: var(--rim-inset), 0 0 0 1px var(--glass-rim),
-    0 0 0 1.5px var(--c-inlay), var(--shadow-float);
+  box-shadow:
+    var(--rim-inset),
+    0 0 0 1px var(--glass-rim),
+    0 0 0 1.5px var(--c-inlay),
+    var(--shadow-float);
 }
 
 .fw-head {
@@ -969,7 +953,9 @@ onMounted(() => {
   background: var(--c-bg-subtle);
   font-size: var(--fs-13);
   outline: none;
-  transition: border-color var(--dur-fast), background var(--dur-fast);
+  transition:
+    border-color var(--dur-fast),
+    background var(--dur-fast);
 }
 .fw-input:focus {
   border-color: var(--c-accent);

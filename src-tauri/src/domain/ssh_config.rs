@@ -95,8 +95,9 @@ fn read_file(
     out: &mut ScanResult,
 ) {
     if depth > MAX_INCLUDE_DEPTH {
-        out.warnings
-            .push(format!("Include 层级超过 {MAX_INCLUDE_DEPTH} 层，已停止展开"));
+        out.warnings.push(format!(
+            "Include 层级超过 {MAX_INCLUDE_DEPTH} 层，已停止展开"
+        ));
         return;
     }
     // 规范化失败（文件不存在等）时退回原路径，至少能防住同一路径的重复读取
@@ -138,7 +139,11 @@ fn expand_include(raw: &str) -> Vec<PathBuf> {
         .file_name()
         .is_some_and(|n| n.to_string_lossy().contains(['*', '?']));
     if !has_glob {
-        return if base.exists() { vec![base] } else { Vec::new() };
+        return if base.exists() {
+            vec![base]
+        } else {
+            Vec::new()
+        };
     }
 
     let Some(dir) = base.parent() else {
@@ -295,7 +300,9 @@ fn new_builder(value: &str) -> Builder {
             .iter()
             .any(|a| a.contains('*') || a.contains('?') || a.starts_with('!'));
     Builder {
-        alias: aliases.first().map_or_else(String::new, |a| (*a).to_string()),
+        alias: aliases
+            .first()
+            .map_or_else(String::new, |a| (*a).to_string()),
         wildcard,
         ..Builder::default()
     }
@@ -432,7 +439,8 @@ mod tests {
 
     #[test]
     fn 通配块不产出会话() {
-        let list = hosts("Host *\n  User root\nHost web*\n  Port 2200\nHost real\n  HostName 1.2.3.4\n");
+        let list =
+            hosts("Host *\n  User root\nHost web*\n  Port 2200\nHost real\n  HostName 1.2.3.4\n");
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].alias, "real");
     }

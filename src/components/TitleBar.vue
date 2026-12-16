@@ -176,7 +176,9 @@ function endDrag() {
         <!-- 还原态：两个错位的方框，和 Windows 的还原图标同一个读法 -->
         <svg v-if="maximized" viewBox="0 0 10 10" aria-hidden="true">
           <rect x="1.2" y="3.6" width="5.2" height="5.2" rx="1.1" />
-          <path d="M3.6 3.35V2.3a1.1 1.1 0 0 1 1.1-1.1h3a1.1 1.1 0 0 1 1.1 1.1v3a1.1 1.1 0 0 1-1.1 1.1H6.55" />
+          <path
+            d="M3.6 3.35V2.3a1.1 1.1 0 0 1 1.1-1.1h3a1.1 1.1 0 0 1 1.1 1.1v3a1.1 1.1 0 0 1-1.1 1.1H6.55"
+          />
         </svg>
         <svg v-else viewBox="0 0 10 10" aria-hidden="true">
           <rect x="1.6" y="1.6" width="6.8" height="6.8" rx="1.3" />
@@ -293,7 +295,9 @@ function endDrag() {
   border-radius: var(--r-xs);
   color: var(--c-text-tertiary);
   opacity: 0;
-  transition: opacity var(--dur-fast), background var(--dur-fast);
+  transition:
+    opacity var(--dur-fast),
+    background var(--dur-fast);
 }
 .tab:hover .tab-close,
 .tab-active .tab-close {
@@ -315,7 +319,9 @@ function endDrag() {
   margin-left: 2px;
   border-radius: var(--r-sm);
   color: var(--c-text-tertiary);
-  transition: background var(--dur-fast), color var(--dur-fast);
+  transition:
+    background var(--dur-fast),
+    color var(--dur-fast);
 }
 .tab-add:hover {
   background: var(--c-hover-weak);

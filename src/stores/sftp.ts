@@ -257,7 +257,9 @@ export async function uploadLocalPaths(paths: string[]) {
   await uploadPaths(paths);
 }
 
-/** 上传一批本地绝对路径（选择器与拖拽共用）：先探同名，再决定是否弹冲突确认 */export async function uploadPaths(paths: string[]) {
+/** 上传一批本地绝对路径（选择器与拖拽共用）：先探同名，再决定是否弹冲突确认 */ export async function uploadPaths(
+  paths: string[]
+) {
   const id = store.conn.sessionId;
   if (!id || !paths.length) return;
 

@@ -18,9 +18,7 @@ import {
 } from "../../store";
 
 const isDark = computed(() => store.ui.termTheme === "dark");
-const uiLabel = computed(
-  () => UI_THEMES.find((t) => t.id === store.ui.uiTheme)?.label ?? "浅色"
-);
+const uiLabel = computed(() => UI_THEMES.find((t) => t.id === store.ui.uiTheme)?.label ?? "浅色");
 
 /** 字号滑杆的填充比例，用于自绘轨道 */
 const sizePct = computed(() => {

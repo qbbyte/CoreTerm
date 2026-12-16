@@ -52,7 +52,7 @@ const sftpLabel = computed(() => {
 
 /** 当前标签的会话，标签 id 就是会话 id；临时会话与本地终端也要能查到 */
 const activeSession = computed(() =>
-  store.activeTab ? findSessionMeta(store.activeTab) ?? null : null
+  store.activeTab ? (findSessionMeta(store.activeTab) ?? null) : null
 );
 
 /**

@@ -8,16 +8,13 @@ import type { CredentialResult, SshKeyInfo } from "../types";
 export const sshKeyList = () => invoke<SshKeyInfo[]>("ssh_key_list");
 
 /** 生成一把 ed25519 密钥；`name` 为空时后端用 `id_ed25519`。 */
-export const sshKeyGenerate = (name: string) =>
-  invoke<SshKeyInfo>("ssh_key_generate", { name });
+export const sshKeyGenerate = (name: string) => invoke<SshKeyInfo>("ssh_key_generate", { name });
 
 /** 读取任意私钥 / 公钥文件的公钥与指纹。 */
-export const sshKeyInspect = (path: string) =>
-  invoke<SshKeyInfo>("ssh_key_inspect", { path });
+export const sshKeyInspect = (path: string) => invoke<SshKeyInfo>("ssh_key_inspect", { path });
 
 /** 删除应用密钥目录里的一把密钥，返回剩余列表。 */
-export const sshKeyDelete = (name: string) =>
-  invoke<SshKeyInfo[]>("ssh_key_delete", { name });
+export const sshKeyDelete = (name: string) => invoke<SshKeyInfo[]>("ssh_key_delete", { name });
 
 /** 重命名应用密钥目录里的一把密钥，返回剩余列表。 */
 export const sshKeyRename = (from: string, to: string) =>
@@ -38,5 +35,4 @@ export const keyPassGet = (keyPath: string) =>
 export const keyPassSave = (keyPath: string, passphrase: string) =>
   invoke<void>("key_pass_save", { keyPath, passphrase });
 
-export const keyPassDelete = (keyPath: string) =>
-  invoke<void>("key_pass_delete", { keyPath });
+export const keyPassDelete = (keyPath: string) => invoke<void>("key_pass_delete", { keyPath });

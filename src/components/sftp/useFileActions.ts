@@ -33,14 +33,7 @@ export type EditingState = {
 export type ContextMenuState = { x: number; y: number; entry: RemoteEntry };
 
 export type ContextAction =
-  | "view"
-  | "edit"
-  | "insert"
-  | "copy"
-  | "download"
-  | "rename"
-  | "perm"
-  | "delete";
+  "view" | "edit" | "insert" | "copy" | "download" | "rename" | "perm" | "delete";
 
 export function useFileActions() {
   const selectedEntry = computed<RemoteEntry | null>(() => {
@@ -206,4 +199,3 @@ export function useFileActions() {
     ctxAction,
   };
 }
-

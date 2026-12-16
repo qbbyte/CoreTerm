@@ -54,20 +54,40 @@ const emit = defineEmits<{
     <button class="icon-btn" title="上传文件" :disabled="!ready" @click="emit('upload')">
       <ArrowUpToLine :size="13" :stroke-width="1.5" />
     </button>
-    <button class="icon-btn" title="上传文件夹（含子目录）" :disabled="!ready" @click="emit('uploadDir')">
+    <button
+      class="icon-btn"
+      title="上传文件夹（含子目录）"
+      :disabled="!ready"
+      @click="emit('uploadDir')"
+    >
       <FolderUp :size="13" :stroke-width="1.5" />
     </button>
-    <button class="icon-btn" title="下载所选" :disabled="!ready || !hasSelection" @click="emit('download')">
+    <button
+      class="icon-btn"
+      title="下载所选"
+      :disabled="!ready || !hasSelection"
+      @click="emit('download')"
+    >
       <ArrowDownToLine :size="13" :stroke-width="1.5" />
     </button>
     <span class="tb-sep"></span>
     <button class="icon-btn" title="新建文件夹" :disabled="!ready" @click="emit('mkdir')">
       <FolderPlus :size="13" :stroke-width="1.5" />
     </button>
-    <button class="icon-btn" title="重命名" :disabled="!ready || !hasSelection" @click="emit('rename')">
+    <button
+      class="icon-btn"
+      title="重命名"
+      :disabled="!ready || !hasSelection"
+      @click="emit('rename')"
+    >
       <PencilLine :size="13" :stroke-width="1.5" />
     </button>
-    <button class="icon-btn" title="删除" :disabled="!ready || !hasSelection" @click="emit('remove')">
+    <button
+      class="icon-btn"
+      title="删除"
+      :disabled="!ready || !hasSelection"
+      @click="emit('remove')"
+    >
       <Trash2 :size="13" :stroke-width="1.5" />
     </button>
     <span class="tb-sep"></span>

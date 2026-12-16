@@ -126,7 +126,11 @@ fn parse(text: &str) -> OsInfo {
         String::new()
     };
 
-    OsInfo { family, distro, name }
+    OsInfo {
+        family,
+        distro,
+        name,
+    }
 }
 
 /// 去掉 `"…"` / `'…'` 包装；`os-release` 的引号是可选的。
@@ -183,16 +187,32 @@ fn guess_distro(rel: &str, marks: &[String]) -> Option<String> {
 /// 把 `ID` / `ID_LIKE` / `uname` 归纳成一族。顺序有讲究：先看精确的发行版，
 /// 再看 `ID_LIKE`（Debian 系衍生版大多只在这里露面），最后才退回内核名。
 fn family_of(id: &str, like: &str, uname: &str) -> String {
-    let hit = |names: &[&str]| names.iter().any(|n| id == *n || like.split_whitespace().any(|l| l == *n));
+    let hit = |names: &[&str]| {
+        names
+            .iter()
+            .any(|n| id == *n || like.split_whitespace().any(|l| l == *n))
+    };
 
     if hit(&["ubuntu", "pop", "linuxmint", "elementary", "zorin", "neon"]) {
         return "ubuntu".into();
     }
-    if hit(&["debian", "raspbian", "kali", "mx", "parrot", "deepin", "uos"]) {
+    if hit(&[
+        "debian", "raspbian", "kali", "mx", "parrot", "deepin", "uos",
+    ]) {
         return "debian".into();
     }
     // 帽子系：CentOS / RHEL / Rocky / Alma / Oracle / Fedora 共用一顶帽子
-    if hit(&["centos", "rhel", "redhat", "rocky", "almalinux", "ol", "oracle", "fedora", "amzn"]) {
+    if hit(&[
+        "centos",
+        "rhel",
+        "redhat",
+        "rocky",
+        "almalinux",
+        "ol",
+        "oracle",
+        "fedora",
+        "amzn",
+    ]) {
         return "redhat".into();
     }
     if hit(&["arch", "manjaro", "endeavouros", "cachyos"]) {
@@ -295,7 +315,8 @@ Linux
     #[test]
     fn old_centos_without_os_release_uses_release_text() {
         // CentOS 6 之类只有 /etc/redhat-release，没装 os-release
-        let text = "@rel\nCentOS release 6.10 (Final)\n@mark\n/etc/redhat-release\n@uname\nLinux\n@end\n";
+        let text =
+            "@rel\nCentOS release 6.10 (Final)\n@mark\n/etc/redhat-release\n@uname\nLinux\n@end\n";
         let info = parse(text);
         assert_eq!(info.family, "redhat");
         assert_eq!(info.distro, "centos");

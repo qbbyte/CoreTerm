@@ -84,7 +84,9 @@ fn build_command(mode: TailMode, arg: &str, lines: u32) -> AppResult<String> {
             // -F：文件被 logrotate 换掉后还能接着读（-f 会停在旧 inode 上）
             format!("tail -F -n {n} -- {quoted} 2>&1")
         }
-        TailMode::Journal => format!("journalctl -f -n {n} -o short-iso --no-pager -u {quoted} 2>&1"),
+        TailMode::Journal => {
+            format!("journalctl -f -n {n} -o short-iso --no-pager -u {quoted} 2>&1")
+        }
     })
 }
 

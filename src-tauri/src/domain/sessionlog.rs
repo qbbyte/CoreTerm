@@ -91,7 +91,13 @@ fn safe_stem(name: &str) -> String {
     const BAD: &[char] = &['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
     let cleaned: String = name
         .chars()
-        .map(|c| if c.is_control() || BAD.contains(&c) { '_' } else { c })
+        .map(|c| {
+            if c.is_control() || BAD.contains(&c) {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
     // 80 个字符足够看出是哪台机器，再长就有撞上 Windows 260 字符路径上限的风险
     let stem: String = cleaned

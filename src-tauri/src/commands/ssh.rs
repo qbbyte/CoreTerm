@@ -5,8 +5,8 @@ use tauri::{AppHandle, State};
 use crate::adapters::tauri_sink::sink_of;
 use crate::domain::localterm::{self, LocalState};
 use crate::domain::sessionlog::SessionLogState;
-use crate::error::AppResult;
 use crate::domain::ssh::{self, ConnectOpts, ConnectResult, SshState};
+use crate::error::AppResult;
 
 /// 建立连接：返回会话 id、banner 与主机指纹；主机密钥未知/变更时返回结构化错误。
 #[tauri::command]

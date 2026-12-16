@@ -172,11 +172,9 @@ mod tests {
             sock.read_exact(&mut port).await.expect("读端口失败");
             assert_eq!(u16::from_be_bytes(port), 443);
 
-            sock.write_all(&[
-                VERSION, 0x00, 0x00, ATYP_IPV4, 127, 0, 0, 1, 0x1F, 0x90,
-            ])
-            .await
-            .expect("回应答失败");
+            sock.write_all(&[VERSION, 0x00, 0x00, ATYP_IPV4, 127, 0, 0, 1, 0x1F, 0x90])
+                .await
+                .expect("回应答失败");
 
             // 让连接多活一会儿，别在客户端读完应答前就 EOF
             tokio::time::sleep(std::time::Duration::from_millis(30)).await;

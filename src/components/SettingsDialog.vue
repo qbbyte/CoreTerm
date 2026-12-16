@@ -54,44 +54,44 @@ function close() {
     aria-label="设置"
     @close="close"
   >
-      <!-- 左栏：分组导航 -->
-      <aside class="side">
-        <div class="side-brand">设置</div>
-        <nav class="side-list">
-          <button
-            v-for="t in TABS"
-            :key="t.id"
-            class="side-i"
-            :class="[`tone-${t.id}`, { on: tab === t.id }]"
-            @click="tab = t.id"
-          >
-            <span class="side-ico">
-              <component :is="t.icon" :size="13" :stroke-width="1.5" />
-            </span>
-            <span class="side-label">{{ t.label }}</span>
-          </button>
-        </nav>
-        <div class="side-foot tabular">CoreTerm 0.1.0</div>
-      </aside>
+    <!-- 左栏：分组导航 -->
+    <aside class="side">
+      <div class="side-brand">设置</div>
+      <nav class="side-list">
+        <button
+          v-for="t in TABS"
+          :key="t.id"
+          class="side-i"
+          :class="[`tone-${t.id}`, { on: tab === t.id }]"
+          @click="tab = t.id"
+        >
+          <span class="side-ico">
+            <component :is="t.icon" :size="13" :stroke-width="1.5" />
+          </span>
+          <span class="side-label">{{ t.label }}</span>
+        </button>
+      </nav>
+      <div class="side-foot tabular">CoreTerm 0.1.0</div>
+    </aside>
 
-      <!-- 右栏：当前分组内容 -->
-      <div class="main">
-        <header class="main-head">
-          <span class="main-title">{{ TITLES[tab] }}</span>
-          <button class="close" title="关闭（Esc）" @click="close">
-            <X :size="15" :stroke-width="1.5" />
-          </button>
-        </header>
+    <!-- 右栏：当前分组内容 -->
+    <div class="main">
+      <header class="main-head">
+        <span class="main-title">{{ TITLES[tab] }}</span>
+        <button class="close" title="关闭（Esc）" @click="close">
+          <X :size="15" :stroke-width="1.5" />
+        </button>
+      </header>
 
-        <div class="main-body">
-          <SettingsLook v-if="tab === 'look'" />
-          <SettingsLogin v-else-if="tab === 'login'" />
-          <SettingsSshKeys v-else-if="tab === 'sshkeys'" />
-          <SettingsData v-else-if="tab === 'data'" />
-          <SettingsKeys v-else />
+      <div class="main-body">
+        <SettingsLook v-if="tab === 'look'" />
+        <SettingsLogin v-else-if="tab === 'login'" />
+        <SettingsSshKeys v-else-if="tab === 'sshkeys'" />
+        <SettingsData v-else-if="tab === 'data'" />
+        <SettingsKeys v-else />
 
-          <div class="foot-note">设置即时保存，无需确认</div>
-        </div>
+        <div class="foot-note">设置即时保存，无需确认</div>
       </div>
+    </div>
   </ModalDialog>
 </template>

@@ -28,9 +28,7 @@ const dragging = ref(false);
 
 /** 减掉的 2px 是分隔条 5px 里压进第一块的那部分，保证两块加起来不超出容器 */
 const mainStyle = computed(() =>
-  splitDir.value
-    ? { flex: `0 0 calc(${(first.value * 100).toFixed(2)}% - 2px)` }
-    : undefined
+  splitDir.value ? { flex: `0 0 calc(${(first.value * 100).toFixed(2)}% - 2px)` } : undefined
 );
 
 function dragStart(e: PointerEvent) {
@@ -60,11 +58,7 @@ function dragEnd() {
 
 <template>
   <section class="panel work">
-    <div
-      ref="gridRef"
-      class="work-grid"
-      :class="splitDir ? `split-${splitDir}` : 'single'"
-    >
+    <div ref="gridRef" class="work-grid" :class="splitDir ? `split-${splitDir}` : 'single'">
       <!-- 每个标签一份独立终端与独立 SSH 会话，切换只改可见性 -->
       <div class="work-cell" :style="mainStyle">
         <TerminalView

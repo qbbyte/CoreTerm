@@ -9,8 +9,7 @@ export const sessionList = () => invoke<SessionMeta[]>("sessions_list");
 export const sessionUpsert = (meta: SessionMeta) =>
   invoke<SessionMeta[]>("session_upsert", { meta });
 
-export const sessionDelete = (id: string) =>
-  invoke<SessionMeta[]>("session_delete", { id });
+export const sessionDelete = (id: string) => invoke<SessionMeta[]>("session_delete", { id });
 
 /** sessions.json 的绝对路径，设置面板展示用。 */
 export const sessionsPath = () => invoke<string>("sessions_path");

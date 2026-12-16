@@ -66,7 +66,7 @@ export default defineConfig({
   shortcuts: {
     /* 布局 */
     "app-shell": "h-screen w-screen overflow-hidden font-ui text-13 text-text-primary",
-    "sidebar": "w-260px shrink-0 flex flex-col overflow-hidden",
+    sidebar: "w-260px shrink-0 flex flex-col overflow-hidden",
     "work-area": "flex-1 min-w-0 flex flex-col overflow-hidden",
     "sftp-pane": "w-380px shrink-0 flex flex-col overflow-hidden",
     "title-bar": "h-36px shrink-0 flex items-center px-3",
@@ -79,8 +79,7 @@ export default defineConfig({
     "row-tree":
       "h-28px flex items-center gap-2 pl-3 pr-2 rounded-sm cursor-default hover:bg-bg-hover",
     "row-tree-active": "bg-bg-active text-text-primary",
-    "row-file":
-      "h-26px flex items-center gap-2 px-3 tabular-nums hover:bg-bg-hover",
+    "row-file": "h-26px flex items-center gap-2 px-3 tabular-nums hover:bg-bg-hover",
     "row-file-active": "bg-bg-active",
 
     /* 控件 */
@@ -105,14 +104,10 @@ export default defineConfig({
   },
 
   rules: [
-    [
-      /^text-(\d+)$/,
-      ([, d]) => ({ "font-size": `${d}px`, "line-height": "1.5" }),
-    ],
+    [/^text-(\d+)$/, ([, d]) => ({ "font-size": `${d}px`, "line-height": "1.5" })],
     ["tabular-nums", { "font-variant-numeric": "tabular-nums" }],
     ["ease-out-quint", { "transition-timing-function": "cubic-bezier(.22,.61,.36,1)" }],
   ],
 
   safelist: ["app-shell"],
 });
-

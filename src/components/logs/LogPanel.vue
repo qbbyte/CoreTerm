@@ -80,13 +80,7 @@ const levelText: Record<LogLevel, string> = {
       <p>没有异常事件。</p>
     </ul>
     <ul v-else class="logp-list">
-      <li
-        v-for="e in shown"
-        :key="e.id"
-        class="logp-row"
-        :class="e.level"
-        :title="e.when.full"
-      >
+      <li v-for="e in shown" :key="e.id" class="logp-row" :class="e.level" :title="e.when.full">
         <span class="logp-time mono tabular" :class="{ wide: wideTime }">
           <em v-if="e.when.date" class="logp-date">{{ e.when.date }}</em>
           {{ e.when.time }}

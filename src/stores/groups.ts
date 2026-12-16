@@ -27,7 +27,9 @@ import { store } from "./state";
 export function groupExists(path: string): boolean {
   const p = normalizeGroup(path);
   if (!p) return false;
-  if (store.emptyGroups.some((g) => normalizeGroup(g) === p || normalizeGroup(g).startsWith(`${p}/`))) {
+  if (
+    store.emptyGroups.some((g) => normalizeGroup(g) === p || normalizeGroup(g).startsWith(`${p}/`))
+  ) {
     return true;
   }
   return store.sessions.some((s) => underGroup(s.group ?? "", p));
@@ -60,7 +62,8 @@ function rebaseEmpty(from: string, to: string) {
 function rebaseOrder(from: string, to: string) {
   const next: Record<string, string[]> = {};
   for (const [key, names] of Object.entries(store.groupOrder)) {
-    const movedKey = key === from || (from && key.startsWith(`${from}/`)) ? rebase(key, from, to) : key;
+    const movedKey =
+      key === from || (from && key.startsWith(`${from}/`)) ? rebase(key, from, to) : key;
     next[movedKey] = names;
   }
   const parent = parentOf(from);

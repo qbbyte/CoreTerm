@@ -18,7 +18,9 @@ use tokio::sync::mpsc;
 
 use super::sessionlog::{self, SessionLogState};
 use super::ssh::Cmd;
-use crate::config::{DEFAULT_PTY_COLS, DEFAULT_PTY_ROWS, PTY_COLS_RANGE, PTY_ROWS_RANGE, TERM_TYPE};
+use crate::config::{
+    DEFAULT_PTY_COLS, DEFAULT_PTY_ROWS, PTY_COLS_RANGE, PTY_ROWS_RANGE, TERM_TYPE,
+};
 use crate::error::{AppError, AppResult};
 use crate::events::{EventSink, PtyData, PtyExit};
 
@@ -135,8 +137,12 @@ pub(crate) fn open(
     opts: LocalOpts,
 ) -> AppResult<OpenResult> {
     let (program, args, label) = resolve(&opts.shell)?;
-    let cols = opts.cols.clamp(*PTY_COLS_RANGE.start(), *PTY_COLS_RANGE.end());
-    let rows = opts.rows.clamp(*PTY_ROWS_RANGE.start(), *PTY_ROWS_RANGE.end());
+    let cols = opts
+        .cols
+        .clamp(*PTY_COLS_RANGE.start(), *PTY_COLS_RANGE.end());
+    let rows = opts
+        .rows
+        .clamp(*PTY_ROWS_RANGE.start(), *PTY_ROWS_RANGE.end());
 
     let pair = native_pty_system()
         .openpty(PtySize {
@@ -202,7 +208,9 @@ pub(crate) fn open(
         }
         // 读端断开 = shell 自己退出或 pty 被关：摘表并通知前端，标签随之变灰
         read_state.drop_session(&read_id);
-        read_sink.pty_exit(PtyExit { id: read_id.clone() });
+        read_sink.pty_exit(PtyExit {
+            id: read_id.clone(),
+        });
         // 顺带叫醒写循环，别让阻塞线程一直挂着
         let _ = tx.blocking_send(Cmd::Close);
     });
@@ -398,7 +406,11 @@ fn wsl_distros() -> Vec<String> {
     }
     let raw = &out.stdout;
     // 去掉 BOM
-    let body = if raw.starts_with(&[0xFF, 0xFE]) { &raw[2..] } else { raw };
+    let body = if raw.starts_with(&[0xFF, 0xFE]) {
+        &raw[2..]
+    } else {
+        raw
+    };
     let units: Vec<u16> = body
         .chunks_exact(2)
         .map(|c| u16::from_le_bytes([c[0], c[1]]))
@@ -477,9 +489,7 @@ mod tests {
         assert!(!res.session_id.is_empty());
         // 给读线程一点时间把 pty 打开，再关，避免刚建好就被拆掉
         tokio::time::sleep(Duration::from_millis(200)).await;
-        close(&state, &res.session_id)
-            .await
-            .expect("关掉本地终端");
+        close(&state, &res.session_id).await.expect("关掉本地终端");
         // 关闭后会话表里不该留下条目
         assert!(close(&state, &res.session_id).await.is_err());
     }

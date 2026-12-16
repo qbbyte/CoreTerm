@@ -12,14 +12,7 @@ import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { errText } from "../../utils/error";
 
 export type MenuAction =
-  | "copy"
-  | "paste"
-  | "selectAll"
-  | "clear"
-  | "search"
-  | "history"
-  | "snippets"
-  | "broadcast";
+  "copy" | "paste" | "selectAll" | "clear" | "search" | "history" | "snippets" | "broadcast";
 
 /** 菜单宽高：宽度固定，高度按 8 项 × 28px + 两条分隔线 + 上下 padding 估 */
 const MENU_WIDTH = 180;

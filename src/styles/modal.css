@@ -57,7 +57,10 @@
   -webkit-backdrop-filter: var(--glass-blur-strong);
   backdrop-filter: var(--glass-blur-strong);
   border-radius: var(--r-lg);
-  box-shadow: var(--rim-inset), 0 0 0 1px var(--glass-border), var(--shadow-float);
+  box-shadow:
+    var(--rim-inset),
+    0 0 0 1px var(--glass-border),
+    var(--shadow-float);
 }
 
 .modal-card-solid {

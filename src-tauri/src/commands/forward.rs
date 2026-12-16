@@ -24,9 +24,6 @@ pub async fn forward_stop(state: State<'_, SshState>, forward_id: String) -> App
 
 /// 列出某个会话仍在运行的转发。
 #[tauri::command]
-pub async fn forward_list(
-    state: State<'_, SshState>,
-    id: String,
-) -> AppResult<Vec<ForwardRule>> {
+pub async fn forward_list(state: State<'_, SshState>, id: String) -> AppResult<Vec<ForwardRule>> {
     Ok(forward::list(state.inner(), &id))
 }

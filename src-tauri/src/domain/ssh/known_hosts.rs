@@ -89,8 +89,10 @@ fn lookup_in(text: &str, hostkey: &str) -> Option<String> {
 /// 单个主机列是否匹配：支持逗号分隔的别名与 `HashKnownHosts` 的哈希条目。
 fn host_matches(pattern: &str, hostkey: &str) -> bool {
     pattern.split(',').any(|p| {
-        p.strip_prefix("|1|")
-            .map_or_else(|| p.eq_ignore_ascii_case(hostkey), |hashed| hashed_matches(hashed, hostkey))
+        p.strip_prefix("|1|").map_or_else(
+            || p.eq_ignore_ascii_case(hostkey),
+            |hashed| hashed_matches(hashed, hostkey),
+        )
     })
 }
 
@@ -113,7 +115,10 @@ pub fn append(path: &Path, hostkey: &str, openssh_pubkey: &str) -> std::io::Resu
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    let mut f = fs::OpenOptions::new().create(true).append(true).open(path)?;
+    let mut f = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
     writeln!(f, "{hostkey} {openssh_pubkey}")?;
     Ok(())
 }
@@ -142,7 +147,10 @@ mod tests {
 
     #[test]
     fn plain_host_matches_and_port_form_differs() {
-        assert_eq!(lookup_in(&format!("example.com {KEY}\n"), "example.com").as_deref(), Some(KEY));
+        assert_eq!(
+            lookup_in(&format!("example.com {KEY}\n"), "example.com").as_deref(),
+            Some(KEY)
+        );
         assert!(lookup_in(&format!("example.com {KEY}\n"), "[example.com]:2222").is_none());
         assert_eq!(
             lookup_in(&format!("[example.com]:2222 {KEY}\n"), "[example.com]:2222").as_deref(),

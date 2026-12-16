@@ -22,7 +22,10 @@ const RAW = import.meta.glob("../../assets/os/*.svg", {
 
 const ART: Record<string, string> = {};
 for (const [path, text] of Object.entries(RAW)) {
-  const slug = path.split("/").pop()!.replace(/\.svg$/, "");
+  const slug = path
+    .split("/")
+    .pop()!
+    .replace(/\.svg$/, "");
   // 去掉 XML 声明与 DOCTYPE，剩下的 <svg> 才能安全地塞进 DOM
   ART[slug] = String(text)
     .replace(/<\?xml[\s\S]*?\?>/g, "")

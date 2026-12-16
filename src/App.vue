@@ -13,7 +13,18 @@ import SessionBundleDialog from "./components/SessionBundleDialog.vue";
 import SettingsDialog from "./components/SettingsDialog.vue";
 import ForwardDialog from "./components/sftp/ForwardDialog.vue";
 import AuthPromptDialog from "./components/AuthPromptDialog.vue";
-import { store, loadSessions, restoreWorkspace, setupWorkspacePersist, initTransferEvents, initLogTailEvents, closeTab, cycleTab, focusHostSearch, jumpTab } from "./store";
+import {
+  store,
+  loadSessions,
+  restoreWorkspace,
+  setupWorkspacePersist,
+  initTransferEvents,
+  initLogTailEvents,
+  closeTab,
+  cycleTab,
+  focusHostSearch,
+  jumpTab,
+} from "./store";
 import { pushLog } from "./stores/eventlog";
 import type { AppNotice, AuthPrompt } from "./types";
 import { applyLayout, readLayout, useResizer } from "./composables/useResizer";
@@ -30,8 +41,7 @@ const { dragging: toolDragging } = useResizer(toolHandle, {
   cssVar: "--w-tool",
   min: 280,
   // 上限给到 760：双栏 SFTP 需要 560 以上才有意义
-  max: () =>
-    Math.max(320, Math.min(780, window.innerWidth - 56 - 620)),
+  max: () => Math.max(320, Math.min(780, window.innerWidth - 56 - 620)),
   invert: true,
   key: "tool",
 });
@@ -118,10 +128,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app-backdrop">
-    <div
-      class="grid-shell"
-      :data-tool="store.ui.toolOpen ? 'on' : 'off'"
-    >
+    <div class="grid-shell" :data-tool="store.ui.toolOpen ? 'on' : 'off'">
       <TitleBar class="area-title" />
       <ActivityBar class="area-act" />
       <TerminalPane class="area-work" />
@@ -129,11 +136,7 @@ onBeforeUnmount(() => {
       <StatusBar class="area-status" />
 
       <!-- 窄窗工具浮层：点空白处收起 -->
-      <div
-        v-if="store.ui.toolOpen"
-        class="tool-scrim"
-        @click="store.ui.toolOpen = false"
-      ></div>
+      <div v-if="store.ui.toolOpen" class="tool-scrim" @click="store.ui.toolOpen = false"></div>
 
       <!-- 分隔条：绝对定位压在网格线上，不参与网格分布 -->
       <div

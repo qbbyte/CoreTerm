@@ -37,7 +37,13 @@ describe("sanitizeSessions", () => {
       },
     });
     const out = sanitizeSessions([s])[0];
-    expect(out.proxy).toEqual({ kind: "jump", host: "bastion", port: 22, user: "jump", keyPath: "/k" });
+    expect(out.proxy).toEqual({
+      kind: "jump",
+      host: "bastion",
+      port: 22,
+      user: "jump",
+      keyPath: "/k",
+    });
   });
 
   it("剥掉跳板链每一跳里的密码与私钥口令", () => {
@@ -69,9 +75,10 @@ describe("sanitizeSessions", () => {
 
 describe("加密往返", () => {
   it("同口令能解回原样，头部可读", async () => {
-    const payload = buildPayload([host()], [
-      { host: "10.0.0.1", port: 22, user: "root", password: "p" },
-    ]);
+    const payload = buildPayload(
+      [host()],
+      [{ host: "10.0.0.1", port: 22, user: "root", password: "p" }]
+    );
     const text = await encryptBundle(payload, "  hunter2  ");
     const env = JSON.parse(text);
     expect(env.format).toBe(BUNDLE_FORMAT);
@@ -112,7 +119,10 @@ describe("mergeSessions", () => {
 
   it("按 user@host:port 去重，新记录换 id", () => {
     const existing = [host()];
-    const incoming = [host(), host({ id: "x", name: "db-01", host: "10.0.0.2", group: "生产/华北" })];
+    const incoming = [
+      host(),
+      host({ id: "x", name: "db-01", host: "10.0.0.2", group: "生产/华北" }),
+    ];
     const { fresh, skipped } = mergeSessions(existing, incoming, makeId);
     expect(skipped).toBe(1);
     expect(fresh).toHaveLength(1);

@@ -7,12 +7,8 @@ import type { CredentialResult } from "../types";
 export const credentialGet = (host: string, port: number, user: string) =>
   invoke<CredentialResult>("cred_get", { host, port, user });
 
-export const credentialSave = (
-  host: string,
-  port: number,
-  user: string,
-  password: string
-) => invoke<void>("cred_save", { host, port, user, password });
+export const credentialSave = (host: string, port: number, user: string, password: string) =>
+  invoke<void>("cred_save", { host, port, user, password });
 
 export const credentialDelete = (host: string, port: number, user: string) =>
   invoke<void>("cred_delete", { host, port, user });

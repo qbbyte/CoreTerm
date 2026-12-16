@@ -1,5 +1,5 @@
-mod known_hosts;
 pub(crate) mod forward;
+mod known_hosts;
 mod proxy;
 pub mod sftp;
 
@@ -26,8 +26,8 @@ use crate::config::{
     AUTH_PROMPT_TIMEOUT, CONNECT_TIMEOUT, DEFAULT_PTY_COLS, DEFAULT_PTY_ROWS, KEEPALIVE_INTERVAL,
     KEEPALIVE_MAX_MISSED, MAX_EXEC_BYTES, PTY_COLS_RANGE, PTY_ROWS_RANGE, TERM_TYPE,
 };
-use crate::events::{AuthPrompt, AuthPromptItem, EventSink, Notice, PtyData, PtyExit};
 use crate::error::{AppError, AppResult};
+use crate::events::{AuthPrompt, AuthPromptItem, EventSink, Notice, PtyData, PtyExit};
 
 use super::sessionlog::{self, SessionLogState};
 use super::sysmon::Prev;
@@ -384,10 +384,7 @@ impl SshState {
     }
 
     /// 取会话对应的连接句柄，端口转发靠它在同一条连接上开通道。
-    pub(crate) fn handle(
-        &self,
-        id: &str,
-    ) -> AppResult<Arc<RwLock<client::Handle<ClientHandler>>>> {
+    pub(crate) fn handle(&self, id: &str) -> AppResult<Arc<RwLock<client::Handle<ClientHandler>>>> {
         self.sessions
             .lock()
             .map_err(|_| AppError::other("会话表锁定失败"))?
@@ -492,9 +489,7 @@ impl SshState {
     ///
     /// 票据由后端生成而不是让前端编：认证是串行发生的，同一张弹窗可能连着
     /// 问两轮（密码 + 验证码），用后端票据才能保证答案落回正确的那一轮。
-    pub(crate) fn park_auth(
-        &self,
-    ) -> AppResult<(String, oneshot::Receiver<Option<Vec<String>>>)> {
+    pub(crate) fn park_auth(&self) -> AppResult<(String, oneshot::Receiver<Option<Vec<String>>>)> {
         let (tx, rx) = oneshot::channel();
         let id = uuid::Uuid::new_v4().to_string();
         self.auth_replies
@@ -671,16 +666,7 @@ async fn open_any(
         }
         Some(ProxySpec::Socks5 { host, port }) => {
             let stream = proxy::socks5_stream(host, *port, &opts.host, opts.port).await?;
-            open_via_stream(
-                state,
-                &opts.host,
-                opts.port,
-                &hs,
-                outcome,
-                remote,
-                stream,
-            )
-            .await
+            open_via_stream(state, &opts.host, opts.port, &hs, outcome, remote, stream).await
         }
         Some(ProxySpec::Jump { .. }) => open_via_jump(state, opts, sink, outcome, remote).await,
         Some(ProxySpec::Chain { hops }) => {
@@ -739,8 +725,7 @@ async fn open_via_chain(
         forward_agent: false,
         sink: None,
     };
-    let mut handle =
-        open_direct(state, &first.host, first.port, &hop_hs, outcome, remote).await?;
+    let mut handle = open_direct(state, &first.host, first.port, &hop_hs, outcome, remote).await?;
     authenticate(&mut handle, &hop_opts(first, opts), state, sink)
         .await
         .map_err(|e| AppError::other(format!("第一跳 {} 认证失败：{e}", hop_label(first))))?;
@@ -769,7 +754,13 @@ async fn open_via_chain(
         .await?;
         authenticate(&mut next, &hop_opts(hop, opts), state, sink)
             .await
-            .map_err(|e| AppError::other(format!("第 {} 跳 {} 认证失败：{e}", idx + 1, hop_label(hop))))?;
+            .map_err(|e| {
+                AppError::other(format!(
+                    "第 {} 跳 {} 认证失败：{e}",
+                    idx + 1,
+                    hop_label(hop)
+                ))
+            })?;
         handle = next;
     }
 
@@ -902,10 +893,7 @@ async fn authenticate(
         .filter(|p| !p.is_empty());
 
     if let Some(path) = key_path {
-        let passphrase = opts
-            .key_passphrase
-            .as_deref()
-            .filter(|p| !p.is_empty());
+        let passphrase = opts.key_passphrase.as_deref().filter(|p| !p.is_empty());
         let key = load_secret_key(path, passphrase)
             .map_err(|e| AppError::other(format!("读取私钥失败：{e}")))?;
         // RSA 私钥要挑服务器支持的最强哈希，否则老服务器会直接拒绝
@@ -1061,9 +1049,7 @@ async fn authenticate_interactive(
                 let responses = match timeout(AUTH_PROMPT_TIMEOUT, rx).await {
                     Err(_) => {
                         state.drop_auth(&request_id);
-                        return Err(AppError::other(
-                            "等待验证码输入超时，连接已放弃",
-                        ));
+                        return Err(AppError::other("等待验证码输入超时，连接已放弃"));
                     }
                     Ok(Err(_)) => return Err(AppError::other("认证提问已失效，请重新连接")),
                     Ok(Ok(None)) => return Err(AppError::other("已取消输入验证码")),
@@ -1091,17 +1077,21 @@ async fn agent_stream() -> AppResult<Box<dyn AgentStream + Send + Unpin>> {
     #[cfg(unix)]
     {
         let client = AgentClient::connect_env().await.map_err(|e| {
-            AppError::other(format!("连接 ssh-agent 失败：{e}（确认 SSH_AUTH_SOCK 已设置）"))
+            AppError::other(format!(
+                "连接 ssh-agent 失败：{e}（确认 SSH_AUTH_SOCK 已设置）"
+            ))
         })?;
         Ok(client.into_inner())
     }
     #[cfg(windows)]
     {
-        let client = AgentClient::connect_named_pipe(AGENT_PIPE).await.map_err(|e| {
-            AppError::other(format!(
-                "连接 ssh-agent 失败：{e}（确认「OpenSSH Authentication Agent」服务已启动）"
-            ))
-        })?;
+        let client = AgentClient::connect_named_pipe(AGENT_PIPE)
+            .await
+            .map_err(|e| {
+                AppError::other(format!(
+                    "连接 ssh-agent 失败：{e}（确认「OpenSSH Authentication Agent」服务已启动）"
+                ))
+            })?;
         Ok(client.into_inner())
     }
 }
@@ -1360,8 +1350,10 @@ pub(crate) async fn connect(
         .request_pty(
             true,
             TERM_TYPE,
-            opts.cols.clamp(*PTY_COLS_RANGE.start(), *PTY_COLS_RANGE.end()),
-            opts.rows.clamp(*PTY_ROWS_RANGE.start(), *PTY_ROWS_RANGE.end()),
+            opts.cols
+                .clamp(*PTY_COLS_RANGE.start(), *PTY_COLS_RANGE.end()),
+            opts.rows
+                .clamp(*PTY_ROWS_RANGE.start(), *PTY_ROWS_RANGE.end()),
             0,
             0,
             &[],
@@ -1451,11 +1443,7 @@ pub(crate) async fn connect(
 }
 
 /// 把前端输入写进 PTY。
-pub(crate) async fn write_input(
-    state: &SshState,
-    id: &str,
-    data: String,
-) -> AppResult<()> {
+pub(crate) async fn write_input(state: &SshState, id: &str, data: String) -> AppResult<()> {
     match state.sender(id) {
         Some(tx) => tx
             .send(Cmd::Data(data.into_bytes()))
@@ -1466,12 +1454,7 @@ pub(crate) async fn write_input(
 }
 
 /// 终端尺寸变化，转发给服务端 PTY。
-pub(crate) async fn resize(
-    state: &SshState,
-    id: &str,
-    cols: u32,
-    rows: u32,
-) -> AppResult<()> {
+pub(crate) async fn resize(state: &SshState, id: &str, cols: u32, rows: u32) -> AppResult<()> {
     if let Some(tx) = state.sender(id) {
         let _ = tx.send(Cmd::Resize(cols.max(1), rows.max(1))).await;
     }
@@ -1503,11 +1486,7 @@ pub(crate) fn known_hosts_path_of(state: &SshState) -> String {
     state.known_path().display().to_string()
 }
 
-pub(crate) fn forget_host(
-    state: &SshState,
-    host: &str,
-    port: u16,
-) -> AppResult<()> {
+pub(crate) fn forget_host(state: &SshState, host: &str, port: u16) -> AppResult<()> {
     let hostkey = known_hosts::host_key(host, port);
     known_hosts::remove(state.known_path(), &hostkey)
         .map_err(|e| AppError::other(format!("写入 known_hosts 失败：{e}")))

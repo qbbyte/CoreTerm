@@ -308,11 +308,7 @@ async function switchToKey() {
             <Pencil :size="12" :stroke-width="1.5" />
             重命名
           </button>
-          <button
-            class="act"
-            :class="{ 'act-danger': confirming === k.name }"
-            @click="remove(k)"
-          >
+          <button class="act" :class="{ 'act-danger': confirming === k.name }" @click="remove(k)">
             <Trash2 :size="12" :stroke-width="1.5" />
             {{ confirming === k.name ? "确认删除" : "删除" }}
           </button>
@@ -381,11 +377,7 @@ async function switchToKey() {
         <option v-if="!online.length" value="">暂无已连接的主机</option>
         <option v-for="h in online" :key="h.sessionId" :value="h.sessionId">{{ h.name }}</option>
       </select>
-      <button
-        class="primary"
-        :disabled="!current || !effectiveTarget || deploying"
-        @click="deploy"
-      >
+      <button class="primary" :disabled="!current || !effectiveTarget || deploying" @click="deploy">
         <Upload :size="12" :stroke-width="1.5" />
         {{ deploying ? "写入中…" : "写入 authorized_keys" }}
       </button>
@@ -406,8 +398,8 @@ async function switchToKey() {
 
   <p class="note">
     写入是幂等的：同一把公钥重复部署不会追加第二行。Linux / macOS 上操作远端
-    <span class="mono">~/.ssh</span>（目录 700、文件 600）；Windows 远端自动识别默认
-    shell，写进 <span class="mono">%USERPROFILE%\.ssh\authorized_keys</span>
+    <span class="mono">~/.ssh</span>（目录 700、文件 600）；Windows 远端自动识别默认 shell，写进
+    <span class="mono">%USERPROFILE%\.ssh\authorized_keys</span>
     （cmd 与 PowerShell 都支持）。不改动已有的其它公钥。
   </p>
 </template>

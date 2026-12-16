@@ -34,7 +34,10 @@ describe("事件日志落盘", () => {
   });
 
   it("脏数据逐条丢弃，不炸整个面板", () => {
-    mem.set("coreterm.logs", JSON.stringify([row(1), { id: 2 }, { ...row(3), level: "fatal" }, "x"]));
+    mem.set(
+      "coreterm.logs",
+      JSON.stringify([row(1), { id: 2 }, { ...row(3), level: "fatal" }, "x"])
+    );
     expect(readLogs().map((e) => e.id)).toEqual([1]);
   });
 

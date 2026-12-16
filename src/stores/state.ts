@@ -210,14 +210,7 @@ export const store = reactive({
      */
     toolOpen: true,
     /** 工具面板当前页签：文件 / 监控 / 传输 / 端口 */
-    toolTab: "files" as
-      | "files"
-      | "sys"
-      | "forward"
-      | "svclog"
-      | "transfer"
-      | "ports"
-      | "log",
+    toolTab: "files" as "files" | "sys" | "forward" | "svclog" | "transfer" | "ports" | "log",
     /**
      * 工作区当前显示什么：终端标签页，还是主机库。
      * 会话列表不再常驻一列，切会话改走「主机库」这个页面。

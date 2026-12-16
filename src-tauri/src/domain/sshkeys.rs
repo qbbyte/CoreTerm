@@ -86,9 +86,9 @@ fn deploy_command(shell: RemoteShell, line: &str) -> String {
 /// 算法名与 base64 里可能出现的字符，避免任何拼接注入。
 fn safe_key_line(alg: &str, body: &str) -> AppResult<String> {
     let line = format!("{alg} {body}");
-    let ok = line
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '+' | '/' | '=' | '@' | ' '));
+    let ok = line.chars().all(|c| {
+        c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '+' | '/' | '=' | '@' | ' ')
+    });
     if ok {
         Ok(line)
     } else {
@@ -354,7 +354,10 @@ mod tests {
     #[test]
     fn sanitize_name_strips_and_rejects_paths() {
         assert_eq!(sanitize_name("").expect("空名字有默认值"), "id_ed25519");
-        assert_eq!(sanitize_name("  id_rsa ").expect("两侧空白应去掉"), "id_rsa");
+        assert_eq!(
+            sanitize_name("  id_rsa ").expect("两侧空白应去掉"),
+            "id_rsa"
+        );
         assert!(sanitize_name("../id").is_err(), "不允许路径分隔符");
         assert!(sanitize_name("a/b").is_err());
         assert!(sanitize_name("..").is_err());
@@ -362,7 +365,8 @@ mod tests {
 
     #[test]
     fn parse_public_accepts_openssh_line_and_plain_private_key() {
-        let key = PrivateKey::random(&mut rand::thread_rng(), Algorithm::Ed25519).expect("生成密钥");
+        let key =
+            PrivateKey::random(&mut rand::thread_rng(), Algorithm::Ed25519).expect("生成密钥");
         let public = key.public_key().to_openssh().expect("导出公钥");
 
         let from_public = parse_public(&public).expect("公钥行应能解析");
@@ -386,7 +390,10 @@ mod tests {
             RemoteShell::PowerShell
         );
         // POSIX：两行都不展开
-        assert_eq!(detect_shell("%COMSPEC%\r\n:COMSPEC\r\n"), RemoteShell::Posix);
+        assert_eq!(
+            detect_shell("%COMSPEC%\r\n:COMSPEC\r\n"),
+            RemoteShell::Posix
+        );
         // 探测失败（空输出）按 POSIX 处理，保持旧行为
         assert_eq!(detect_shell(""), RemoteShell::Posix);
     }

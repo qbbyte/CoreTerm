@@ -187,7 +187,9 @@ function clearResults() {
       </div>
 
       <div class="pick-foot">
-        <span>已选 <b class="tabular">{{ selected.length }}</b> 台</span>
+        <span
+          >已选 <b class="tabular">{{ selected.length }}</b> 台</span
+        >
         <button v-if="selected.length" class="link" @click="clearSelection">清空</button>
       </div>
     </aside>
@@ -243,10 +245,9 @@ function clearResults() {
           </label>
         </div>
         <p class="hint">
-          每台独立建一条连接，跑完即断；主机指纹仍按 known_hosts 校验，未确认过的机器请先在终端里连一次。
-          <span class="kbd-hint">
-            <kbd>Ctrl</kbd> + <kbd>Enter</kbd> 执行
-          </span>
+          每台独立建一条连接，跑完即断；主机指纹仍按 known_hosts
+          校验，未确认过的机器请先在终端里连一次。
+          <span class="kbd-hint"> <kbd>Ctrl</kbd> + <kbd>Enter</kbd> 执行 </span>
         </p>
         <p v-if="err" class="err">{{ err }}</p>
       </div>
@@ -254,8 +255,8 @@ function clearResults() {
       <div class="results-head">
         <span class="r-title">结果</span>
         <span v-if="done.total" class="r-sum">
-          <b class="ok">{{ done.ok }}</b> 成功 ·
-          <b class="bad">{{ done.fail }}</b> 失败 · 共 {{ done.total }}
+          <b class="ok">{{ done.ok }}</b> 成功 · <b class="bad">{{ done.fail }}</b> 失败 · 共
+          {{ done.total }}
         </span>
         <span class="grow"></span>
         <button v-if="done.total && !store.batch.running" class="link" @click="clearResults">

@@ -65,7 +65,9 @@ watch(
           <span>各核心负载</span>
           <span class="meta tabular">
             {{ corePct.length }} 核
-            <template v-if="busiest">· 最忙 cpu{{ busiest.idx }} {{ Math.round(busiest.v) }}%</template>
+            <template v-if="busiest"
+              >· 最忙 cpu{{ busiest.idx }} {{ Math.round(busiest.v) }}%</template
+            >
           </span>
         </header>
         <SysCores :pct="corePct" />
