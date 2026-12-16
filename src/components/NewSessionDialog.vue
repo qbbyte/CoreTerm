@@ -6,7 +6,9 @@ import { sshKeyGenerate, sshKeyInspect } from "../api/key";
 import type { SshKeyInfo } from "../types";
 import {
   store,
+  dropAdhocSession,
   focusActiveTerminal,
+  loadCredential,
   loadKeyPassphrase,
   saveCredential,
   saveKeyPassphrase,
@@ -187,12 +189,44 @@ async function copyPublicKey() {
 }
 
 const isEdit = computed(() => !!store.ui.editing);
+/** 把快速连接的临时标签收进主机库：界面按「保存为会话」展示 */
+const isSavingAdhoc = computed(() => !isEdit.value && !!store.ui.saveAdhocId);
 
 watch(
   () => store.ui.newSessionOpen,
   async (open) => {
     if (!open) return;
     err.value = "";
+    // 快速连接临时会话 → 保存为会话：预填地址与账号，密码是否已托管查一次凭据库
+    const adhoc = store.ui.saveAdhocId
+      ? store.adhocSessions.find((s) => s.id === store.ui.saveAdhocId)
+      : undefined;
+    if (adhoc) {
+      const saved = await loadCredential({
+        host: adhoc.host,
+        port: adhoc.port || 22,
+        user: adhoc.user || "root",
+      });
+      form.value = {
+        name: adhoc.name || `${adhoc.user}@${adhoc.host}`,
+        group: "",
+        host: adhoc.host,
+        port: adhoc.port || 22,
+        user: adhoc.user || "root",
+        savePassword: !!saved,
+        authType: "password",
+        keyPath: "",
+        autoLog: store.ui.autoLogDefault,
+        forwardAgent: false,
+        proxyKind: "direct",
+        proxyHost: "",
+        proxyPort: 1080,
+        proxyUser: "root",
+        hops: [blankHop()],
+      };
+      proxyOpen.value = false;
+      return;
+    }
     const e = store.ui.editing;
     if (!e) {
       form.value = {
@@ -278,6 +312,7 @@ watch(
 function close() {
   store.ui.newSessionOpen = false;
   store.ui.editing = null;
+  store.ui.saveAdhocId = "";
   focusActiveTerminal();
 }
 
@@ -298,11 +333,15 @@ async function submit() {
   busy.value = true;
   err.value = "";
   const proxy = buildProxy();
+  // 保存临时标签：沿用临时会话的 id，保存后当前标签的连接不断、也不用重连
+  const adhocId = store.ui.saveAdhocId;
+  const adhoc = adhocId ? store.adhocSessions.find((s) => s.id === adhocId) : undefined;
+  const base = store.ui.editing ?? adhoc;
   const payload: SessionMeta = {
     // 表单里没有的字段（终端字符集、识别到的系统、连上自动开的转发规则）
     // 要跟着旧配置带过来：后端的 upsert 是整条替换，漏一个就等于把它清空了
-    ...store.ui.editing,
-    id: store.ui.editing?.id ?? crypto.randomUUID(),
+    ...base,
+    id: base?.id ?? crypto.randomUUID(),
     name: form.value.name,
     group: normalizeGroup(form.value.group),
     host: form.value.host,
@@ -317,6 +356,7 @@ async function submit() {
   };
   try {
     await upsertSession(payload);
+    if (adhocId) dropAdhocSession(adhocId);
     focusActiveTerminal();
     // 跳板密码不落 sessions.json，勾了记住就按每跳自己的 host/port/user 写进凭据库
     for (const h of form.value.hops) {
@@ -345,12 +385,14 @@ async function submit() {
   <ModalDialog
     :open="store.ui.newSessionOpen"
     width="480px"
-    :aria-label="isEdit ? '编辑会话' : '新建会话'"
+    :aria-label="isEdit ? '编辑会话' : isSavingAdhoc ? '保存为会话' : '新建会话'"
     class="modal-card-round"
     @close="close"
   >
     <div class="dlg-head">
-      <span class="dlg-title">{{ isEdit ? "编辑会话" : "新建会话" }}</span>
+      <span class="dlg-title">{{
+        isEdit ? "编辑会话" : isSavingAdhoc ? "保存为会话" : "新建会话"
+      }}</span>
       <button class="close" title="关闭（Esc）" @click="close">
         <X :size="14" :stroke-width="1.5" />
       </button>
@@ -627,7 +669,7 @@ async function submit() {
           查看并部署到远端。服务器若要求「公钥 + 密码」两步认证，连接栏里另有密码框 填第二因子。
         </template>
         <template v-else> 私钥和口令都由 agent 保管，应用里不留任何私钥副本。 </template>
-        自动记录会把每次连接的终端输出写成 logs 目录下的一个文件，不自动清理。
+        自动记录会把每次连接的终端输出写成 logs 目录下的一个文件，可在「设置 → 数据」里设保留份数。
       </p>
     </div>
 

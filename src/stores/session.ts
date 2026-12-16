@@ -54,6 +54,30 @@ export async function upsertSession(meta: SessionMeta) {
   store.sessions = await sessionUpsert(meta);
   store.ui.newSessionOpen = false;
   store.ui.editing = null;
+  store.ui.saveAdhocId = "";
+  // 标签上显示的名字跟着改：改了会话名不该等重启才在标题栏看到
+  const tab = store.tabs.find((t) => t.id === meta.id);
+  if (tab && meta.name) tab.name = meta.name;
+}
+
+/**
+ * 把临时标签（快速连接开的 SSH 会话）保存为正式会话。
+ *
+ * 只是打开「保存为会话」表单：预填地址与账号，由用户在弹窗里补名字、分组、
+ * 认证方式后确认写入 sessions.json。沿用原 id，保存后当前标签与连接不断。
+ */
+export function saveAdhocAsSession(id: string): boolean {
+  if (!store.adhocSessions.some((s) => s.id === id)) return false;
+  store.ui.editing = null;
+  store.ui.saveAdhocId = id;
+  store.ui.newSessionOpen = true;
+  return true;
+}
+
+/** 快速连接临时会话保存成功后，把它从临时表里摘掉，避免同一 id 两处并存 */
+export function dropAdhocSession(id: string) {
+  store.adhocSessions = store.adhocSessions.filter((s) => s.id !== id);
+  if (store.ui.saveAdhocId === id) store.ui.saveAdhocId = "";
 }
 
 /**
@@ -233,7 +257,7 @@ export function localMetaOf(id: string): SessionMeta | undefined {
  * 快速连接的临时 SSH 会话：有地址、有凭据，但不进主机库。
  *
  * 不落盘是刻意的 —— 用户只是"连一次"，不等于要把它收进主机库；
- * 需要长期保留时仍走「新建主机」，那条路径才有名字、分组、私钥等完整配置。
+ * 需要长期保留时在终端工具栏点「保存为会话」，再补名字、分组等完整配置。
  */
 export function openAdhocSession(target: {
   user: string;
@@ -410,6 +434,7 @@ export function closeTab(id: string) {
   store.localSessions = store.localSessions.filter((s) => s.id !== id);
   // 快速连接的临时会话同理：不落盘，关标签即丢弃
   store.adhocSessions = store.adhocSessions.filter((s) => s.id !== id);
+  if (store.ui.saveAdhocId === id) store.ui.saveAdhocId = "";
 
   const wasActive = store.activeTab === id;
   store.tabs.splice(i, 1);

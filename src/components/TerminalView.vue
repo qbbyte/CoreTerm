@@ -35,6 +35,7 @@ import {
   insertToTerminal,
   loadCredential,
   loadKeyPassphrase,
+  saveAdhocAsSession,
   saveCredential,
   saveKeyPassphrase,
   store,
@@ -116,6 +117,15 @@ const encoding = computed(() => normalizeEncoding(meta.value?.encoding));
 
 /** 正在记录的日志文件；空串表示这条会话没在记 */
 const logPath = computed(() => store.logs[sessionId.value] ?? "");
+
+/** 快速连接开的临时标签：还没进主机库，工具栏给一个「保存为会话」入口 */
+const isAdhoc = computed(
+  () => !props.split && !!meta.value && store.adhocSessions.some((s) => s.id === meta.value!.id)
+);
+
+function saveAdhoc() {
+  if (meta.value) saveAdhocAsSession(meta.value.id);
+}
 
 // 连接逻辑先建：它的 onBeforeUnmount 要早于终端 dispose 注册，
 // 这样销毁时还能先断开、再往画布写"连接已关闭"
@@ -417,6 +427,14 @@ watch(
       </span>
       <span class="sep"></span>
       <button class="btn-ghost btn-tiny" :disabled="!sessionId" @click="disconnect">断开</button>
+      <button
+        v-if="isAdhoc"
+        class="btn-ghost btn-tiny"
+        title="把这条快速连接的临时标签保存进主机库"
+        @click="saveAdhoc"
+      >
+        保存为会话
+      </button>
       <span class="grow"></span>
       <button
         class="icon-btn"
