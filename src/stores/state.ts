@@ -33,6 +33,7 @@ import {
   readHistory,
   readLoginClear,
   readLoginScript,
+  readLogKeep,
   readOsBrand,
   readRecent,
   readSnippets,
@@ -203,6 +204,8 @@ export const store = reactive({
     /** 会话包弹窗：null 关闭，否则是它的模式 */
     bundleOpen: null as null | "export" | "import",
     editing: null as SessionMeta | null,
+    /** 正在把哪条快速连接临时会话保存进主机库；空串表示不是这条路径 */
+    saveAdhocId: "",
     settingsOpen: false,
     /**
      * 右侧工具面板是否展开。宽窗时占第四列（宽度可拖），窄窗（<=1100px）
@@ -247,6 +250,8 @@ export const store = reactive({
     osIconBrand: readOsBrand(),
     /** 新会话是否默认自动记录终端输出；单个会话可在新建 / 编辑时覆盖 */
     autoLogDefault: readAutoLog(),
+    /** 会话日志最多保留几份；0 表示不限制（默认） */
+    logKeep: readLogKeep(),
     /** 待插入到活动终端的文本（由 SFTP 右键等触发，TerminalView 消费后清空） */
     termInsert: "",
     /** 递增即有一次新的插入请求，避免同一段文本被重复消费 */

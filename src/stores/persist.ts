@@ -15,6 +15,7 @@ const KEY_CLEAR = "coreterm.loginScriptClear";
 const KEY_SUGGEST = "coreterm.autoSuggest";
 const KEY_OS_BRAND = "coreterm.osIconBrand";
 const KEY_AUTO_LOG = "coreterm.autoLog";
+const KEY_LOG_KEEP = "coreterm.logKeep";
 
 /**
  * 旧版「冒号风格」模板（`\u@\h:` + 绿色）已下线：命中这条特征就当作空脚本，
@@ -174,6 +175,29 @@ export function readAutoLog(): boolean {
 export function writeAutoLog(on: boolean) {
   try {
     localStorage.setItem(KEY_AUTO_LOG, on ? "1" : "0");
+  } catch {
+    // 忽略
+  }
+}
+
+/**
+ * 会话日志最多保留几份。0 表示不限制（默认，与旧版行为一致）；
+ * 脏数据（负数、小数、非数字）一律回落到 0。
+ */
+export function readLogKeep(): number {
+  try {
+    const raw = localStorage.getItem(KEY_LOG_KEEP);
+    if (raw === null) return 0;
+    const n = Number(raw);
+    return Number.isInteger(n) && n >= 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function writeLogKeep(n: number) {
+  try {
+    localStorage.setItem(KEY_LOG_KEEP, String(n));
   } catch {
     // 忽略
   }

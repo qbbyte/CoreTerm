@@ -24,3 +24,20 @@ export function makeDecoder(encoding: string): TextDecoder {
     return new TextDecoder("utf-8", { fatal: false });
   }
 }
+
+/**
+ * 人类可读的字节数（设置里展示日志目录占用用）：
+ * 1023 → `1023 B`，1536 → `1.5 KB`，10 MB 以上取整，避免 `10.0 MB` 这种空小数。
+ */
+export function humanBytes(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let v = n;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i += 1;
+  }
+  const text = i === 0 || v >= 10 ? String(Math.round(v)) : v.toFixed(1);
+  return `${text} ${units[i]}`;
+}

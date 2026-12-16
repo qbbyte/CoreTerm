@@ -15,6 +15,7 @@ import {
   Download,
   FileKey2,
   FileText,
+  FolderOpen,
   Info,
   KeyRound,
   RefreshCw,
@@ -22,18 +23,93 @@ import {
   Trash2,
   Upload,
 } from "lucide-vue-next";
-import { clearAllCredentials, setAutoLogDefault, store } from "../../store";
+import ConfirmDialog from "../common/ConfirmDialog.vue";
+import {
+  clearAllCredentials,
+  clearSessionLogs,
+  pruneSessionLogs,
+  setAutoLogDefault,
+  setLogKeep,
+  store,
+} from "../../store";
 import { sessionsPath as sessionsPathApi } from "../../api/session";
 import { knownHostsPath } from "../../api/ssh";
-import { sessionLogsDir } from "../../api/sessionlog";
+import {
+  sessionLogsDir,
+  sessionLogsOpen,
+  sessionLogsStats,
+  type LogStats,
+} from "../../api/sessionlog";
 import { checkForUpdate, discardUpdate, installUpdate } from "../../api/updater";
+import { humanBytes } from "../../utils/bytes";
 import { errText } from "../../utils/error";
+
+/** 「最多保留 N 份」下拉的可选项；0 = 不限制（默认，与旧版行为一致） */
+const KEEP_CHOICES = [
+  { value: 0, label: "不限制" },
+  { value: 50, label: "50 份" },
+  { value: 100, label: "100 份" },
+  { value: 200, label: "200 份" },
+  { value: 500, label: "500 份" },
+];
 
 const sessionsPath = ref("—");
 const knownPath = ref("—");
 const logsPath = ref("—");
 const copied = ref("");
 const cleared = ref(false);
+
+// ---------------------------------------------------------------- 会话日志清理
+/** 日志目录当前占用（进入页面、每次清理后刷新） */
+const logStats = ref<LogStats>({ count: 0, bytes: 0 });
+/** 操作结果的一句话反馈，显示在「立即清理」那一行，过几秒自动消失 */
+const logMsg = ref("");
+let logMsgTimer: number | null = null;
+const confirmClearLogs = ref(false);
+
+function flashLogMsg(text: string) {
+  logMsg.value = text;
+  if (logMsgTimer !== null) window.clearTimeout(logMsgTimer);
+  logMsgTimer = window.setTimeout(() => (logMsg.value = ""), 2000);
+}
+
+async function refreshLogStats() {
+  try {
+    logStats.value = await sessionLogsStats();
+  } catch {
+    // 取不到就保留上一次的数字，不清零
+  }
+}
+
+/** 改保留上限：立即按新上限清一次旧文件 */
+async function changeLogKeep(e: Event) {
+  const keep = Number((e.target as HTMLSelectElement).value);
+  const deleted = await setLogKeep(keep);
+  await refreshLogStats();
+  if (keep === 0) flashLogMsg("已取消限制");
+  else flashLogMsg(deleted ? `已清理 ${deleted} 份旧日志` : "已按新上限检查");
+}
+
+async function pruneNow() {
+  const deleted = await pruneSessionLogs();
+  await refreshLogStats();
+  flashLogMsg(deleted ? `已清理 ${deleted} 份旧日志` : "没有需要清理的日志");
+}
+
+async function clearLogs() {
+  confirmClearLogs.value = false;
+  const deleted = await clearSessionLogs();
+  await refreshLogStats();
+  flashLogMsg(deleted ? `已清空 ${deleted} 份日志` : "没有可清理的历史日志");
+}
+
+async function openLogsDir() {
+  try {
+    await sessionLogsOpen();
+  } catch (e) {
+    flashLogMsg(errText(e, "打开目录失败"));
+  }
+}
 
 const savedCount = computed(() => store.sessions.filter((s) => s.savePassword).length);
 
@@ -53,6 +129,7 @@ onMounted(async () => {
   } catch {
     logsPath.value = "不可用";
   }
+  void refreshLogStats();
 });
 
 // ---------------------------------------------------------------- 关于 / 更新
@@ -71,6 +148,7 @@ onMounted(async () => {
 // 切走设置页会卸载本组件：没安装的检查结果要释放，否则 Rust 侧资源一直挂着
 onBeforeUnmount(() => {
   if (pendingUpdate) void discardUpdate(pendingUpdate);
+  if (logMsgTimer !== null) window.clearTimeout(logMsgTimer);
 });
 
 async function checkNow() {
@@ -197,13 +275,57 @@ async function clearCreds() {
         <i></i>
       </button>
     </div>
+
+    <label class="srow">
+      <span class="sico">
+        <ScrollText :size="12" :stroke-width="1.5" />
+      </span>
+      <span class="slabel">最多保留</span>
+      <span class="sval tabular">{{ logStats.count }} 份 · {{ humanBytes(logStats.bytes) }}</span>
+      <select class="select" :value="store.ui.logKeep" @change="changeLogKeep">
+        <option v-for="o in KEEP_CHOICES" :key="o.value" :value="o.value">{{ o.label }}</option>
+      </select>
+    </label>
+
+    <button class="srow" :disabled="!logStats.count" @click="pruneNow">
+      <span class="sico">
+        <RefreshCw :size="12" :stroke-width="1.5" />
+      </span>
+      <span class="slabel">立即清理旧日志</span>
+      <span class="sval">{{ logMsg || "按上限删最旧的" }}</span>
+    </button>
+
+    <button class="srow" @click="openLogsDir">
+      <span class="sico">
+        <FolderOpen :size="12" :stroke-width="1.5" />
+      </span>
+      <span class="slabel">打开日志目录</span>
+      <span class="sval">在文件管理器中查看</span>
+    </button>
+
+    <button class="srow" :disabled="!logStats.count" @click="confirmClearLogs = true">
+      <span class="sico sico-danger">
+        <Trash2 :size="12" :stroke-width="1.5" />
+      </span>
+      <span class="slabel sico-danger-text">清空历史日志</span>
+      <span class="sval">正在录制的除外</span>
+    </button>
   </div>
 
   <p class="note">
     <ScrollText :size="11" :stroke-width="1.6" class="note-ico" />
     开启后每次连接都会在日志目录下新建一个文件，内容是按原始字节写下的终端输出（含颜色），
-    中断连接也不会覆盖上一次的文件。日志不会自动清理，长期开着记得定期清目录。
+    中断连接也不会覆盖上一次的文件。设了「最多保留」后，新建日志、启动应用或改上限时
+    会按时间从旧到新删超出的部分，正在录制的文件不删；「不限制」与旧版行为一致。
   </p>
+
+  <ConfirmDialog
+    :open="confirmClearLogs"
+    title="清空历史会话日志？"
+    :detail="`将删除日志目录下的 ${logStats.count} 份文件（正在录制的除外），不可撤销。`"
+    @confirm="clearLogs"
+    @cancel="confirmClearLogs = false"
+  />
 
   <div class="sec">凭据</div>
   <div class="card">

@@ -32,6 +32,7 @@ import {
   cycleTab,
   focusHostSearch,
   jumpTab,
+  pruneSessionLogs,
 } from "./store";
 import { pushLog } from "./stores/eventlog";
 import type { AppNotice, AuthPrompt } from "./types";
@@ -100,6 +101,8 @@ onMounted(async () => {
   // 工作区恢复必须排在 loadSessions 之后：SSH 标签按会话 id 找回配置，
   // 会话还没读到时所有标签都会被判成「已删除」。
   await loadSessions();
+  // 设了「最多保留 N 份」的话，启动时先按策略清一次上次留下的旧日志
+  void pruneSessionLogs();
   restoreWorkspace();
   // 恢复完再挂持久化，否则恢复前那一瞬的空标签会把上次的记录冲掉
   setupWorkspacePersist();

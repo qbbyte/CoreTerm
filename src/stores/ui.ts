@@ -11,12 +11,14 @@ import {
   writeAutoSuggest,
   writeLoginClear,
   writeLoginScript,
+  writeLogKeep,
   writeSnippets,
   writeTermFont,
   writeTermTheme,
   writeUiTheme,
   writeOsBrand,
 } from "./persist";
+import { pruneSessionLogs } from "./sessionlog";
 import { store } from "./state";
 
 /**
@@ -139,6 +141,20 @@ export function setAutoSuggest(on: boolean) {
 export function setAutoLogDefault(on: boolean) {
   store.ui.autoLogDefault = on;
   writeAutoLog(on);
+}
+
+/**
+ * 会话日志最多保留几份（0 = 不限制）。
+ *
+ * 调小上限或打开限制时立刻按新上限清一次旧文件，不用等下一次连接；
+ * 正在录制的文件后端会跳过，不会把正在写的日志删掉。
+ * 返回本次实际删掉的份数。
+ */
+export async function setLogKeep(n: number): Promise<number> {
+  const keep = Number.isInteger(n) && n >= 0 ? n : 0;
+  store.ui.logKeep = keep;
+  writeLogKeep(keep);
+  return keep > 0 ? pruneSessionLogs(keep) : 0;
 }
 
 /**
