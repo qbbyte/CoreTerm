@@ -6,6 +6,7 @@
  */
 
 import type { Snippet, TermFont, TermTheme, UiTheme } from "../types";
+import type { SftpSortDir, SftpSortKey } from "../utils/sftp";
 
 const KEY_FONT = "coreterm.termFont";
 const KEY_THEME = "coreterm.termTheme";
@@ -16,6 +17,36 @@ const KEY_SUGGEST = "coreterm.autoSuggest";
 const KEY_OS_BRAND = "coreterm.osIconBrand";
 const KEY_AUTO_LOG = "coreterm.autoLog";
 const KEY_LOG_KEEP = "coreterm.logKeep";
+const KEY_SFTP_SORT = "coreterm.sftpSort";
+
+/** SFTP 文件列表排序偏好；没有存过或脏数据时回到名称升序 */
+export function readSftpSort(): { key: SftpSortKey; dir: SftpSortDir } {
+  try {
+    const raw = localStorage.getItem(KEY_SFTP_SORT);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<{ key: SftpSortKey; dir: SftpSortDir }>;
+      const key = parsed.key;
+      const dir = parsed.dir;
+      if (
+        (key === "name" || key === "size" || key === "mtime") &&
+        (dir === "asc" || dir === "desc")
+      ) {
+        return { key, dir };
+      }
+    }
+  } catch {
+    // 解析失败用默认值
+  }
+  return { key: "name", dir: "asc" };
+}
+
+export function writeSftpSort(sort: { key: SftpSortKey; dir: SftpSortDir }) {
+  try {
+    localStorage.setItem(KEY_SFTP_SORT, JSON.stringify(sort));
+  } catch {
+    // 忽略
+  }
+}
 
 /**
  * 旧版「冒号风格」模板（`\u@\h:` + 绿色）已下线：命中这条特征就当作空脚本，

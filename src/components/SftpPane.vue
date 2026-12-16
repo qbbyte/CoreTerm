@@ -11,7 +11,7 @@
  */
 
 import { computed, ref } from "vue";
-import { ExternalLink } from "lucide-vue-next";
+import { ExternalLink, Search, X } from "lucide-vue-next";
 import { ArrowDownToLine, ArrowUpFromLine, CloudUpload } from "lucide-vue-next";
 import {
   downloadToLocalDir,
@@ -22,6 +22,7 @@ import {
   toggleDual,
   uploadLocalPaths,
 } from "../store";
+import { countMatched } from "../utils/sftp";
 import LocalFileList from "./sftp/LocalFileList.vue";
 import SftpConflictDialog from "./sftp/SftpConflictDialog.vue";
 import SftpContextMenu from "./sftp/SftpContextMenu.vue";
@@ -40,6 +41,8 @@ import { useFileActions, type EditingState } from "./sftp/useFileActions";
 const rootRef = ref<HTMLElement>();
 const connected = computed(() => store.conn.status === "online");
 const ready = computed(() => store.sftp.status === "ready");
+/** 当前筛选命中的项目数：显示在筛选栏右侧，空筛选时就是总数 */
+const matched = computed(() => countMatched(store.sftp.entries, store.sftp.filter));
 
 /** 转发已经是工具面板的一页，这里只负责把面板切过去，不再另开模态 */
 function openForwardTab() {
@@ -143,6 +146,31 @@ const editState = computed(() => {
       <template v-if="ready">
         <SftpPathBar />
 
+        <!-- 当前目录筛选：只影响显示，不改变远端内容；切目录自动清空 -->
+        <div class="sftp-filter">
+          <Search :size="12" :stroke-width="1.5" class="filter-ico" />
+          <input
+            v-model="store.sftp.filter"
+            class="filter-input"
+            placeholder="筛选当前目录…"
+            spellcheck="false"
+            aria-label="筛选当前目录"
+            @keydown.esc.prevent="store.sftp.filter = ''"
+          />
+          <span v-if="store.sftp.filter" class="filter-count tabular"
+            >{{ matched }} / {{ store.sftp.entries.length }}</span
+          >
+          <button
+            v-if="store.sftp.filter"
+            class="filter-clear"
+            title="清空筛选"
+            aria-label="清空筛选"
+            @click="store.sftp.filter = ''"
+          >
+            <X :size="11" :stroke-width="1.5" />
+          </button>
+        </div>
+
         <!-- 用本机编辑器打开中的文件：保存即回传，这里给个看得见的状态 -->
         <div v-if="store.sftp.editing" class="sftp-edit-chip">
           <ExternalLink :size="11" :stroke-width="1.5" />
@@ -170,7 +198,12 @@ const editState = computed(() => {
         </div>
 
         <div class="sftp-foot">
-          <span class="dim">{{ store.sftp.entries.length }} 项</span>
+          <span v-if="store.sftp.filter" class="dim"
+            >筛选命中 {{ matched }} / {{ store.sftp.entries.length }} 项</span
+          >
+          <span v-else class="dim">{{ store.sftp.entries.length }} 项</span>
+          <span class="grow"></span>
+          <span class="dim move-hint">可拖动文件到文件夹上移动</span>
         </div>
       </template>
 

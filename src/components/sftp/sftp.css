@@ -180,10 +180,10 @@
   border-bottom: 1px solid var(--c-border-subtle);
 }
 
-/* 路径历史：浮在列表上方，不挤占行高。32px 工具栏 + 26px 路径条 */
+/* 路径历史：浮在列表上方，不挤占行高。32px 工具栏 + 26px 路径条 + 28px 筛选栏 */
 .sftp .path-hist {
   position: absolute;
-  top: 58px;
+  top: 86px;
   left: var(--pad-panel-x);
   right: var(--pad-panel-x);
   z-index: 20;
@@ -247,9 +247,62 @@
   color: var(--c-text-secondary);
   white-space: nowrap;
   min-width: 0;
+  padding: 0 3px;
+  border-radius: 3px;
 }
 .sftp .crumb:hover:not(:disabled) {
   color: var(--c-accent);
+}
+.sftp .crumb-drop {
+  color: var(--c-accent);
+  background: var(--c-accent-soft);
+}
+
+/* ---------------- 目录筛选栏 ---------------- */
+.sftp .sftp-filter {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 var(--pad-panel-x);
+  border-bottom: 1px solid var(--c-border-subtle);
+  flex: 0 0 auto;
+}
+.sftp .filter-ico {
+  flex: 0 0 auto;
+  color: var(--c-text-disabled);
+}
+.sftp .filter-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 20px;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: var(--fs-12);
+  color: var(--c-text-primary);
+}
+.sftp .filter-input::placeholder {
+  color: var(--c-text-disabled);
+}
+.sftp .filter-count {
+  flex: 0 0 auto;
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+}
+.sftp .filter-clear {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-xs);
+  color: var(--c-text-tertiary);
+}
+.sftp .filter-clear:hover {
+  background: var(--c-bg-hover);
+  color: var(--c-text-primary);
 }
 .sftp .crumb:disabled {
   opacity: 0.35;
@@ -339,6 +392,29 @@
 .sftp .c-mtime {
   text-align: right;
 }
+.sftp .col-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.sftp .col-sort.c-size,
+.sftp .col-sort.c-mtime {
+  justify-content: flex-end;
+}
+.sftp .col-sort:hover,
+.sftp .col-sort.on {
+  color: var(--c-text-secondary);
+}
+.sftp .col-sort svg {
+  flex: 0 0 auto;
+}
 
 .sftp .rows {
   flex: 1 1 auto;
@@ -368,6 +444,13 @@
 }
 .sftp .row-on {
   background: var(--c-bg-active);
+}
+.sftp .row-dragging {
+  opacity: 0.45;
+}
+.sftp .row-drop {
+  background: var(--c-accent-soft);
+  box-shadow: inset 2px 0 0 var(--c-accent);
 }
 .sftp .namecell {
   display: flex;
@@ -450,6 +533,11 @@
   border-top: 1px solid var(--c-border-subtle);
   font-size: var(--fs-11);
   flex: 0 0 auto;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.sftp.is-dual .move-hint {
+  display: none;
 }
 
 /* ---------------- 右键菜单 ---------------- */
@@ -636,6 +724,9 @@
     grid-template-columns: minmax(0, 1fr) 64px;
   }
   .sftp .c-mtime {
+    display: none;
+  }
+  .sftp .move-hint {
     display: none;
   }
 }

@@ -28,6 +28,8 @@ import type { RemoteAttrs, RemoteEntry } from "../types";
 import { trackTransfers } from "./transferRetry";
 import { b64ToBytes, makeDecoder } from "../utils/bytes";
 import { errText } from "../utils/error";
+import { canMoveEntry, defaultSortDir, moveTargetPath, type SftpSortKey } from "../utils/sftp";
+import { writeSftpSort } from "./persist";
 import { store } from "./state";
 
 export function resetSftp(status: "idle" | "error" = "idle", error = "") {
@@ -37,6 +39,8 @@ export function resetSftp(status: "idle" | "error" = "idle", error = "") {
   store.sftp.remotePath = "";
   store.sftp.entries = [];
   store.sftp.selected = [];
+  store.sftp.filter = "";
+  store.sftp.dragEntry = null;
   store.sftp.preview = null;
   store.sftp.previewLoading = false;
   // 会话没了，转发列表与面板一起收掉（Rust 侧已在 disconnect 里停掉监听）
@@ -71,18 +75,52 @@ export async function syncSftp() {
 export async function listDir(path: string) {
   const id = store.conn.sessionId;
   if (!id) return;
+  const changed = path !== store.sftp.remotePath;
   store.sftp.loading = true;
   try {
     const entries = await sftpList(id, path);
     store.sftp.entries = entries;
     store.sftp.remotePath = path;
     store.sftp.selected = [];
+    // 进新目录清空筛选；同一目录刷新（上传完重列）保留筛选词
+    if (changed) store.sftp.filter = "";
     store.sftp.status = "ready";
   } catch (e) {
     store.sftp.error = errText(e, "读取目录失败");
   } finally {
     store.sftp.loading = false;
   }
+}
+
+/** 点表头切换排序：同列再点反转方向，换列用该列默认方向，并记住偏好 */
+export function toggleSftpSort(key: SftpSortKey) {
+  if (store.sftp.sortKey === key) {
+    store.sftp.sortDir = store.sftp.sortDir === "asc" ? "desc" : "asc";
+  } else {
+    store.sftp.sortKey = key;
+    store.sftp.sortDir = defaultSortDir(key);
+  }
+  writeSftpSort({ key: store.sftp.sortKey, dir: store.sftp.sortDir });
+}
+
+/**
+ * 拖拽移动：把条目移到目标远端目录（保持原名）。
+ *
+ * 先列一次目标目录查同名，避免服务端 rename 直接覆盖已有文件；改名成功后刷新当前目录。
+ * 失败时抛出，由调用方落到面板错误条。
+ */
+export async function moveRemoteEntry(entry: RemoteEntry, targetDir: string) {
+  const id = store.conn.sessionId;
+  if (!id || !canMoveEntry(entry, targetDir)) return false;
+  const target = moveTargetPath(entry, targetDir);
+  if (target === entry.path) return false;
+  const existing = await sftpList(id, targetDir);
+  if (existing.some((e) => e.name === entry.name)) {
+    throw new Error(`目标目录已存在同名项目：${entry.name}`);
+  }
+  await sftpRename(id, entry.path, target);
+  await refreshDir();
+  return true;
 }
 
 export function refreshDir() {

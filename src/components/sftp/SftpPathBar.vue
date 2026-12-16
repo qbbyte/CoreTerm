@@ -6,9 +6,12 @@
  * 拿到的就是一个能独立工作的地址栏。
  */
 
+import { computed, ref } from "vue";
 import { CornerLeftUp, Folder, PencilLine } from "lucide-vue-next";
-import { listDir, store } from "../../store";
+import { listDir, moveRemoteEntry, store } from "../../store";
+import { errText } from "../../utils/error";
 import { isImeEnter } from "../../utils/keyboard";
+import { canMoveEntry } from "../../utils/sftp";
 import { usePathBar } from "./usePathBar";
 
 const {
@@ -30,10 +33,51 @@ const {
 } = usePathBar();
 
 /** 上一级：根目录时按钮本身是 disabled，这里再兜一次 */
-async function up() {
+const parentPath = computed(() => {
   const p = store.sftp.remotePath;
-  if (!p || p === "/") return;
-  await listDir(p.slice(0, p.lastIndexOf("/")) || "/");
+  if (!p || p === "/") return "";
+  return p.slice(0, p.lastIndexOf("/")) || "/";
+});
+
+async function up() {
+  if (!parentPath.value) return;
+  await listDir(parentPath.value);
+}
+
+/* ---------------- 拖拽移动：面包屑与「上一级」也可作为落点 ---------------- */
+const dropPath = ref<string | null>(null);
+
+function accepts(target: string): boolean {
+  const drag = store.sftp.dragEntry;
+  return !!drag && !!target && canMoveEntry(drag, target);
+}
+
+function onCrumbOver(ev: DragEvent, target: string) {
+  if (!accepts(target)) return;
+  ev.preventDefault();
+  if (ev.dataTransfer) ev.dataTransfer.dropEffect = "move";
+  dropPath.value = target;
+}
+
+function onCrumbLeave(ev: DragEvent, target: string) {
+  const next = ev.relatedTarget as Node | null;
+  if (next && (ev.currentTarget as HTMLElement | null)?.contains(next)) return;
+  if (dropPath.value === target) dropPath.value = null;
+}
+
+async function onCrumbDrop(ev: DragEvent, target: string) {
+  if (!accepts(target)) return;
+  ev.preventDefault();
+  const drag = store.sftp.dragEntry;
+  dropPath.value = null;
+  if (!drag) return;
+  try {
+    await moveRemoteEntry(drag, target);
+  } catch (err) {
+    store.sftp.error = errText(err, "移动失败");
+  } finally {
+    store.sftp.dragEntry = null;
+  }
 }
 
 /** 组词中的回车留给输入法选词，别拿着半截路径去跳转 */
@@ -48,9 +92,13 @@ function onEnter(e: KeyboardEvent) {
   <div class="crumbs">
     <button
       class="crumb"
-      :disabled="!store.sftp.remotePath || store.sftp.remotePath === '/'"
-      title="上一级"
+      :class="{ 'crumb-drop': dropPath === parentPath && !!parentPath }"
+      :disabled="!parentPath"
+      title="上一级（拖文件到这里可移动到上一级）"
       @click="up"
+      @dragover="onCrumbOver($event, parentPath)"
+      @dragleave="onCrumbLeave($event, parentPath)"
+      @drop="onCrumbDrop($event, parentPath)"
     >
       <CornerLeftUp :size="12" :stroke-width="1.5" />
     </button>
@@ -80,7 +128,17 @@ function onEnter(e: KeyboardEvent) {
         >
           <template v-for="(c, i) in crumbs" :key="c.path">
             <span v-if="i > 1" class="slash">/</span>
-            <button class="crumb ellipsis" @click="listDir(c.path)">{{ c.label }}</button>
+            <button
+              class="crumb ellipsis"
+              :class="{ 'crumb-drop': dropPath === c.path }"
+              :title="`${c.path}（拖文件到这里可移动到此目录）`"
+              @click="listDir(c.path)"
+              @dragover="onCrumbOver($event, c.path)"
+              @dragleave="onCrumbLeave($event, c.path)"
+              @drop="onCrumbDrop($event, c.path)"
+            >
+              {{ c.label }}
+            </button>
           </template>
         </div>
         <button class="icon-btn jump" title="输入或粘贴路径，回车跳转" @click="startPathEdit">

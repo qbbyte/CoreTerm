@@ -36,12 +36,16 @@ import {
   readLogKeep,
   readOsBrand,
   readRecent,
+  readSftpSort,
   readSnippets,
   readTermFont,
   readTermTheme,
   readUiTheme,
   type ForwardBookmark,
 } from "./persist";
+import type { SftpSortDir, SftpSortKey } from "../utils/sftp";
+
+const sftpSort = readSftpSort();
 
 export interface TabMeta {
   id: string;
@@ -125,6 +129,13 @@ export const store = reactive({
     remotePath: "",
     entries: [] as RemoteEntry[],
     selected: [] as string[],
+    /** 当前目录的筛选关键字：子串匹配名称、不区分大小写；切目录时清空 */
+    filter: "",
+    /** 排序偏好，落盘到 localStorage；目录始终排在文件前面 */
+    sortKey: sftpSort.key as SftpSortKey,
+    sortDir: sftpSort.dir as SftpSortDir,
+    /** 正在被拖动的远端条目（列表行 / 面包屑据此判断能否作为落点） */
+    dragEntry: null as RemoteEntry | null,
     error: "",
     loading: false,
     /** 上传时检测到同名文件，等待用户决定 */

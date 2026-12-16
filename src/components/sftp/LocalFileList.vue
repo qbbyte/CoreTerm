@@ -10,11 +10,13 @@ import { computed, ref, watch } from "vue";
 import { ArrowUp, File, Folder, RefreshCw } from "lucide-vue-next";
 
 import { localParentDir, openLocalDir, store } from "../../store";
+import { buildLocalCrumbs } from "../../utils/sftp";
 
 const sel = ref<Set<string>>(new Set());
 
 const entries = computed(() => store.sftp.localEntries);
 const path = computed(() => store.sftp.localPath);
+const crumbs = computed(() => buildLocalCrumbs(path.value));
 const count = computed(() => sel.value.size);
 
 function isOn(p: string) {
@@ -65,7 +67,18 @@ function up() {
       <button class="icon-btn" title="上一级" :disabled="!path" @click="up">
         <ArrowUp :size="13" :stroke-width="1.5" />
       </button>
-      <span class="lpath mono ellipsis" :title="path">{{ path || "本机" }}</span>
+      <div class="lpath lcrumbs" :title="path">
+        <template v-if="crumbs.length">
+          <template v-for="(c, i) in crumbs" :key="c.path">
+            <span v-if="i > 0" class="lsep">/</span>
+            <span v-if="i === crumbs.length - 1" class="lcrumb cur ellipsis">{{ c.label }}</span>
+            <button v-else class="lcrumb ellipsis" @click="openLocalDir(c.path)">
+              {{ c.label }}
+            </button>
+          </template>
+        </template>
+        <span v-else class="lcrumb cur">本机</span>
+      </div>
       <button
         class="icon-btn"
         title="刷新"
@@ -135,6 +148,37 @@ function up() {
   min-width: 0;
   font-size: var(--fs-11);
   color: var(--c-text-tertiary);
+}
+.lcrumbs {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.lsep {
+  flex: 0 0 auto;
+  color: var(--c-text-disabled);
+  margin: 0 1px;
+}
+.lcrumb {
+  flex: 0 0 auto;
+  max-width: 120px;
+  padding: 1px 3px;
+  border-radius: 3px;
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+  line-height: 16px;
+}
+button.lcrumb:hover {
+  color: var(--c-accent);
+  background: var(--c-accent-soft);
+}
+.lcrumb.cur {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--c-text-secondary);
+  cursor: default;
 }
 
 .icon-btn {
