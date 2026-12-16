@@ -65,6 +65,9 @@ const logStats = ref<LogStats>({ count: 0, bytes: 0 });
 /** 操作结果的一句话反馈，显示在「立即清理」那一行，过几秒自动消失 */
 const logMsg = ref("");
 let logMsgTimer: number | null = null;
+/** 每隔几秒悄悄刷新一次占用：后台标签可能还在录制，数字不该一直停在打开页面的那一刻 */
+const LOG_STATS_POLL_MS = 5000;
+let logStatsTimer: number | null = null;
 const confirmClearLogs = ref(false);
 
 function flashLogMsg(text: string) {
@@ -130,6 +133,8 @@ onMounted(async () => {
     logsPath.value = "不可用";
   }
   void refreshLogStats();
+  // 录制中的日志仍会增长：页面停留期间定时刷新，离开时在 onBeforeUnmount 里收掉
+  logStatsTimer = window.setInterval(() => void refreshLogStats(), LOG_STATS_POLL_MS);
 });
 
 // ---------------------------------------------------------------- 关于 / 更新
@@ -149,6 +154,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   if (pendingUpdate) void discardUpdate(pendingUpdate);
   if (logMsgTimer !== null) window.clearTimeout(logMsgTimer);
+  if (logStatsTimer !== null) window.clearInterval(logStatsTimer);
 });
 
 async function checkNow() {
