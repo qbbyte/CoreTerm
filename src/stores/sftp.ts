@@ -25,6 +25,7 @@ import {
   sftpUpload,
 } from "../api/sftp";
 import type { RemoteAttrs, RemoteEntry } from "../types";
+import { trackTransfers } from "./transfer";
 import { b64ToBytes, makeDecoder } from "../utils/bytes";
 import { errText } from "../utils/error";
 import { store } from "./state";
@@ -291,7 +292,19 @@ export async function resolveUpload(mode: "overwrite" | "skip") {
       : pending.paths;
 
   if (!paths.length) return;
-  await sftpUpload(id, paths, store.sftp.remotePath);
+  await startUpload(id, paths, store.sftp.remotePath);
+}
+
+function startUpload(id: string, paths: string[], remoteDir: string) {
+  return sftpUpload(id, paths, remoteDir).then((tids) => {
+    trackTransfers(id, "up", paths, remoteDir, tids);
+  });
+}
+
+function startDownload(id: string, paths: string[], localDir: string) {
+  return sftpDownload(id, paths, localDir).then((tids) => {
+    trackTransfers(id, "down", paths, localDir, tids);
+  });
 }
 
 // ---------------------------------------------------------------- 下载
@@ -306,14 +319,14 @@ export async function pickAndDownloadPaths(paths: string[]) {
   if (!id || !paths.length) return;
   const dir = await open({ directory: true, title: "选择下载到的本地目录" });
   if (!dir) return;
-  await sftpDownload(id, paths, String(dir));
+  await startDownload(id, paths, String(dir));
 }
 
 /** 双栏里把远端选中项直接下到本机当前目录，不再弹目录选择 */
 export async function downloadToLocalDir(paths: string[], dir: string) {
   const id = store.conn.sessionId;
   if (!id || !paths.length || !dir) return;
-  await sftpDownload(id, paths, dir);
+  await startDownload(id, paths, dir);
 }
 
 // ---------------------------------------------------------------- 外部编辑器

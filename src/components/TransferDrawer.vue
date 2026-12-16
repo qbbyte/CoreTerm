@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import { ref, computed } from "vue";
-import { ArrowUp, ArrowDown, X, Inbox } from "lucide-vue-next";
-import { store, fmtSize, fmtSpeed, cancelTransfer, clearFinished } from "../store";
+import { ArrowUp, ArrowDown, X, Inbox, RotateCw } from "lucide-vue-next";
+import {
+  store,
+  fmtSize,
+  fmtSpeed,
+  cancelTransfer,
+  clearFinished,
+  canRetryTransfer,
+  retryTransfer,
+} from "../store";
 import { labelOf, pctOf } from "../utils/transfer";
 
 /** 由 DrawerShell 托管时隐藏标题行，标题与页签已经在壳上 */
@@ -81,6 +89,14 @@ function cancelAll() {
               @click="cancelTransfer(t.id)"
             >
               <X :size="11" :stroke-width="1.5" />
+            </button>
+            <button
+              v-else-if="canRetryTransfer(t.id)"
+              class="mini mini-retry"
+              title="重新传输（单文件从断点续传）"
+              @click="retryTransfer(t.id)"
+            >
+              <RotateCw :size="11" :stroke-width="1.5" />
             </button>
           </span>
           <span class="bar">
@@ -235,6 +251,9 @@ function cancelAll() {
 .mini:hover {
   background: var(--c-bg-sunken);
   color: var(--c-text-primary);
+}
+.mini-retry:hover {
+  color: var(--c-accent);
 }
 .bar {
   position: absolute;
