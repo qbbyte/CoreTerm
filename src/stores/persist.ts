@@ -18,6 +18,82 @@ const KEY_OS_BRAND = "coreterm.osIconBrand";
 const KEY_AUTO_LOG = "coreterm.autoLog";
 const KEY_LOG_KEEP = "coreterm.logKeep";
 const KEY_SFTP_SORT = "coreterm.sftpSort";
+const KEY_CLOSE_TO_TRAY = "coreterm.closeToTray";
+const KEY_NOTIFY_TRANSFERS = "coreterm.notifyTransfers";
+const KEY_VERIFY_TRANSFERS = "coreterm.verifyTransfers";
+const KEY_BROADCAST_TARGETS = "coreterm.broadcastTargets";
+
+/** 上次广播勾选的目标标签（会话键，不含后端临时 sessionId） */
+export function readBroadcastTargets(): string[] {
+  try {
+    const raw = localStorage.getItem(KEY_BROADCAST_TARGETS);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((v): v is string => typeof v === "string" && v !== "");
+  } catch {
+    return [];
+  }
+}
+
+export function writeBroadcastTargets(keys: string[]) {
+  try {
+    localStorage.setItem(KEY_BROADCAST_TARGETS, JSON.stringify(keys));
+  } catch {
+    // 忽略
+  }
+}
+
+/** 传输完成后是否回读两侧做 SHA-256 校验；默认关（大文件会多读一遍） */
+export function readVerifyTransfers(): boolean {
+  try {
+    return localStorage.getItem(KEY_VERIFY_TRANSFERS) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeVerifyTransfers(on: boolean) {
+  try {
+    localStorage.setItem(KEY_VERIFY_TRANSFERS, on ? "1" : "0");
+  } catch {
+    // 忽略
+  }
+}
+
+/** 关闭主窗口时最小化到托盘；默认关，保持与旧版一致的关闭即退出 */
+export function readCloseToTray(): boolean {
+  try {
+    return localStorage.getItem(KEY_CLOSE_TO_TRAY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeCloseToTray(on: boolean) {
+  try {
+    localStorage.setItem(KEY_CLOSE_TO_TRAY, on ? "1" : "0");
+  } catch {
+    // 忽略
+  }
+}
+
+/** 传输完成 / 失败时是否发系统通知；默认开 */
+export function readNotifyTransfers(): boolean {
+  try {
+    return localStorage.getItem(KEY_NOTIFY_TRANSFERS) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+export function writeNotifyTransfers(on: boolean) {
+  try {
+    localStorage.setItem(KEY_NOTIFY_TRANSFERS, on ? "1" : "0");
+  } catch {
+    // 忽略
+  }
+}
 
 /** SFTP 文件列表排序偏好；没有存过或脏数据时回到名称升序 */
 export function readSftpSort(): { key: SftpSortKey; dir: SftpSortDir } {

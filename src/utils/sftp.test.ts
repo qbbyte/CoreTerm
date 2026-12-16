@@ -4,9 +4,11 @@ import {
   buildLocalCrumbs,
   canMoveEntry,
   countMatched,
+  defaultConflictChoices,
   defaultSortDir,
   filterAndSortEntries,
   moveTargetPath,
+  newerConflictChoices,
 } from "./sftp";
 
 const entries = [
@@ -133,5 +135,45 @@ describe("canMoveEntry / moveTargetPath", () => {
     expect(moveTargetPath(file, "/var/log/archive")).toBe("/var/log/archive/app.log");
     expect(moveTargetPath(file, "/var/log/archive/")).toBe("/var/log/archive/app.log");
     expect(moveTargetPath(file, "/")).toBe("/app.log");
+  });
+});
+
+function conflict(patch: Partial<import("../types").ConflictInfo> = {}) {
+  return {
+    name: "a.txt",
+    localPath: "C:/tmp/a.txt",
+    localDir: false,
+    localSize: 10,
+    localMtime: 200,
+    remotePath: "/srv/a.txt",
+    remoteDir: false,
+    remoteSize: 8,
+    remoteMtime: 100,
+    ...patch,
+  };
+}
+
+describe("上传冲突处理", () => {
+  it("默认全部跳过", () => {
+    const c = [conflict(), conflict({ localPath: "C:/tmp/b.txt", name: "b.txt" })];
+    expect(defaultConflictChoices(c)).toEqual({
+      "C:/tmp/a.txt": "skip",
+      "C:/tmp/b.txt": "skip",
+    });
+  });
+
+  it("只传较新：本地较新覆盖，远端较新跳过，目录保留两者", () => {
+    const choices = newerConflictChoices([
+      conflict({ localPath: "new", localMtime: 300, remoteMtime: 100 }),
+      conflict({ localPath: "old", localMtime: 100, remoteMtime: 300 }),
+      conflict({ localPath: "unknown", remoteMtime: 0 }),
+      conflict({ localPath: "dir", remoteDir: true, localMtime: 300, remoteMtime: 100 }),
+    ]);
+    expect(choices).toEqual({
+      new: "overwrite",
+      old: "skip",
+      unknown: "overwrite",
+      dir: "keep",
+    });
   });
 });

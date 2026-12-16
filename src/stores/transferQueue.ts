@@ -225,8 +225,8 @@ export async function retryTransfer(tid: string): Promise<boolean> {
   try {
     const tids =
       old.dir === "up"
-        ? await sftpUpload(backendId, [source], old.target, true)
-        : await sftpDownload(backendId, [source], old.target, true);
+        ? await sftpUpload(backendId, [source], old.target, true, store.ui.verifyTransfers, false)
+        : await sftpDownload(backendId, [source], old.target, true, store.ui.verifyTransfers);
     const next = tids[0];
     if (!next) throw new Error("后端没有返回任务 id");
 
@@ -311,8 +311,21 @@ export async function retryFailedFile(tid: string, file: FailedFile): Promise<bo
   try {
     const tids =
       task.dir === "up"
-        ? await sftpUpload(backendId, [file.source], file.targetDir, true)
-        : await sftpDownload(backendId, [file.source], file.targetDir, true);
+        ? await sftpUpload(
+            backendId,
+            [file.source],
+            file.targetDir,
+            true,
+            store.ui.verifyTransfers,
+            false
+          )
+        : await sftpDownload(
+            backendId,
+            [file.source],
+            file.targetDir,
+            true,
+            store.ui.verifyTransfers
+          );
     if (!task.sessionId) return false;
     recordStartedTransfers(task.sessionId, task.dir, [file.source], file.targetDir, tids);
     const started = store.transfers.find((x) => x.id === tids[0]);
@@ -335,6 +348,23 @@ export async function resumeAllTransfers(): Promise<number> {
     if (await retryTransfer(t.id)) resumed += 1;
   }
   return resumed;
+}
+
+/** 只重试失败任务；失败筛选页里的一键重试走这里，不碰已取消 / 已中断任务 */
+export async function retryFailedTransfers(): Promise<number> {
+  const candidates = store.transfers.filter((t) => t.status === "failed" && !!t.source);
+  let resumed = 0;
+  for (const t of candidates) {
+    if (await retryTransfer(t.id)) resumed += 1;
+  }
+  return resumed;
+}
+
+/** 全部暂停：把所有运行中的任务在下一个检查点停住，返回尝试暂停的条数 */
+export async function pauseAllTransfers(): Promise<number> {
+  const running = store.transfers.filter((t) => t.status === "running");
+  await Promise.all(running.map((t) => pauseTransfer(t.id)));
+  return running.length;
 }
 
 /**

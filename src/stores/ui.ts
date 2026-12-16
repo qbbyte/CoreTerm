@@ -4,24 +4,53 @@
  * 全部即时写入 localStorage，没有「保存 / 取消」概念；面板只负责展示。
  */
 
+import { syncDesktopPrefs } from "../api/desktop";
 import { ptyInput } from "../api/ssh";
 import { transferSetLimit } from "../api/sftp";
 import type { Snippet, TermFont, TermTheme, UiTheme } from "../types";
 import {
   writeAutoLog,
   writeAutoSuggest,
+  writeCloseToTray,
   writeLoginClear,
   writeLoginScript,
   writeLogKeep,
+  writeNotifyTransfers,
   writeSnippets,
   writeTermFont,
   writeTermTheme,
   writeTransferLimit,
   writeUiTheme,
+  writeVerifyTransfers,
   writeOsBrand,
 } from "./persist";
 import { pruneSessionLogs } from "./sessionlog";
 import { store } from "./state";
+
+/** 传输完成后的 SHA-256 校验开关；对之后发起的传输生效 */
+export function setVerifyTransfers(on: boolean): void {
+  store.ui.verifyTransfers = on;
+  writeVerifyTransfers(on);
+}
+
+/** 把当前桌面偏好同步给 Rust 侧；浏览器预览下静默忽略 */
+export function syncDesktopPreferences(): void {
+  void syncDesktopPrefs(store.ui.closeToTray, store.ui.notifyTransfers).catch(() => {});
+}
+
+/** 关闭主窗口是否最小化到托盘；改完立即通知后端，下一次点关闭马上生效 */
+export function setCloseToTray(on: boolean): void {
+  store.ui.closeToTray = on;
+  writeCloseToTray(on);
+  syncDesktopPreferences();
+}
+
+/** 传输完成 / 失败是否弹系统通知 */
+export function setNotifyTransfers(on: boolean): void {
+  store.ui.notifyTransfers = on;
+  writeNotifyTransfers(on);
+  syncDesktopPreferences();
+}
 
 /**
  * 让活动终端拿回键盘焦点。

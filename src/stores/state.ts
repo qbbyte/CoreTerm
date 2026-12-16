@@ -15,6 +15,7 @@ import type {
   ForwardKind,
   ForwardRule,
   LocalEntry,
+  PendingUpload,
   PortEntry,
   RemoteEntry,
   SessionMeta,
@@ -27,6 +28,8 @@ import type {
 import {
   readAutoLog,
   readAutoSuggest,
+  readBroadcastTargets,
+  readCloseToTray,
   readEmptyGroups,
   readForwardBookmarks,
   readGroupOrder,
@@ -34,6 +37,7 @@ import {
   readLoginClear,
   readLoginScript,
   readLogKeep,
+  readNotifyTransfers,
   readOsBrand,
   readRecent,
   readSftpSort,
@@ -43,6 +47,7 @@ import {
   readTransferLimit,
   readTransfers,
   readUiTheme,
+  readVerifyTransfers,
   type ForwardBookmark,
 } from "./persist";
 import type { SftpSortDir, SftpSortKey } from "../utils/sftp";
@@ -140,8 +145,8 @@ export const store = reactive({
     dragEntry: null as RemoteEntry | null,
     error: "",
     loading: false,
-    /** 上传时检测到同名文件，等待用户决定 */
-    pendingUpload: null as null | { paths: string[]; conflicts: string[] },
+    /** 上传时检测到同名条目，等待用户决定 */
+    pendingUpload: null as PendingUpload | null,
     /** 正在预览的远端文件（已加载部分的累计状态），null 表示没打开 */
     preview: null as FilePreviewState | null,
     /** 预览读取中（大文件或慢链路时先给个加载态） */
@@ -267,6 +272,12 @@ export const store = reactive({
     logKeep: readLogKeep(),
     /** 传输全局限速（字节/秒），0 表示不限速；对上传与下载同时生效 */
     transferLimit: readTransferLimit(),
+    /** 传输完成后是否回读做 SHA-256 校验（显式开启，默认关） */
+    verifyTransfers: readVerifyTransfers(),
+    /** 关闭主窗口时最小化到托盘，应用继续在后台跑传输 */
+    closeToTray: readCloseToTray(),
+    /** 传输完成 / 失败时发系统通知 */
+    notifyTransfers: readNotifyTransfers(),
     /** 待插入到活动终端的文本（由 SFTP 右键等触发，TerminalView 消费后清空） */
     termInsert: "",
     /** 递增即有一次新的插入请求，避免同一段文本被重复消费 */
@@ -294,5 +305,7 @@ export const store = reactive({
     },
     /** 命令广播：输入同时发给其它已连接会话；不持久化，重启即关 */
     broadcast: false,
+    /** 广播目标标签键（store.conns 的 key），持久化记住上次勾选 */
+    broadcastSelected: readBroadcastTargets(),
   },
 });

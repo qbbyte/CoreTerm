@@ -4,6 +4,8 @@
  * 抽成纯函数便于单测；组件只负责绑定状态与处理拖拽事件。
  */
 
+import type { ConflictChoice, ConflictInfo } from "../types";
+
 export type SftpSortKey = "name" | "size" | "mtime";
 export type SftpSortDir = "asc" | "desc";
 
@@ -127,4 +129,28 @@ export function canMoveEntry(entry: { path: string; dir: boolean }, targetDir: s
 export function moveTargetPath(entry: { name: string }, targetDir: string): string {
   const dir = trimRemote(targetDir);
   return dir === "/" ? `/${entry.name}` : `${dir}/${entry.name}`;
+}
+
+/**
+ * 「只传较新文件」的逐文件选择：
+ * - 目录不使用 mtime 比较，直接保留两者，避免把旧目录内容合进远端；
+ * - 文件本地 mtime 比远端新（或远端拿不到 mtime）就覆盖，否则跳过。
+ */
+export function newerConflictChoices(
+  conflicts: readonly ConflictInfo[]
+): Record<string, ConflictChoice> {
+  const out: Record<string, ConflictChoice> = {};
+  for (const c of conflicts) {
+    if (c.localDir || c.remoteDir) out[c.localPath] = "keep";
+    else if (c.remoteMtime <= 0 || c.localMtime > c.remoteMtime) out[c.localPath] = "overwrite";
+    else out[c.localPath] = "skip";
+  }
+  return out;
+}
+
+/** 冲突里默认选择跳过，用户再逐项改成覆盖或保留两者 */
+export function defaultConflictChoices(
+  conflicts: readonly ConflictInfo[]
+): Record<string, ConflictChoice> {
+  return Object.fromEntries(conflicts.map((c) => [c.localPath, "skip" as const]));
 }

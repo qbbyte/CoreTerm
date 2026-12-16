@@ -384,10 +384,26 @@ export interface TermFont {
   size: number;
 }
 
-/** 上传时发现同名文件，等用户决定覆盖还是跳过。 */
+/** 上传时远端已存在的同名条目及双方元数据，供冲突弹窗按文件选择处理方式。 */
+export interface ConflictInfo {
+  name: string;
+  localPath: string;
+  localDir: boolean;
+  localSize: number;
+  /** unix 秒；0 表示取不到 */
+  localMtime: number;
+  remotePath: string;
+  remoteDir: boolean;
+  remoteSize: number;
+  remoteMtime: number;
+}
+
+export type ConflictChoice = "overwrite" | "skip" | "keep";
+
+/** 上传时发现同名条目，等用户按文件决定覆盖、跳过或保留两者。 */
 export interface PendingUpload {
   paths: string[];
-  conflicts: string[];
+  conflicts: ConflictInfo[];
 }
 
 /** 后端 `AppError` 序列化后的形状（见 src-tauri/src/error.rs）。 */

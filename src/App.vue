@@ -34,6 +34,7 @@ import {
   jumpTab,
   pruneSessionLogs,
   setTransferLimit,
+  syncDesktopPreferences,
   autoResumeTransfers,
 } from "./store";
 import { pushLog } from "./stores/eventlog";
@@ -111,6 +112,8 @@ onMounted(async () => {
   initTransferEvents();
   // 把上次保存的限速下发给后端（限速值是全局的，重启后也要继续生效）
   void setTransferLimit(store.ui.transferLimit);
+  // 把托盘关闭行为与传输通知开关同步给 Rust 侧
+  syncDesktopPreferences();
   // 工作区自动重连的会话陆续上线后，自动续传上次中断且已连上原会话的任务
   watch(
     () =>

@@ -19,14 +19,23 @@ use domain::ssh::SshState;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(adapters::desktop::DesktopState::default())
         .manage(SshState::default())
         .manage(LocalState::default())
         .manage(LogTailState::default())
         .manage(SessionLogState::default())
+        .setup(|app| {
+            adapters::desktop::setup_tray(app)?;
+            Ok(())
+        })
+        .on_window_event(adapters::desktop::on_window_event)
         .invoke_handler(tauri::generate_handler![
+            commands::desktop::desktop_sync_prefs,
+            commands::desktop::notify_transfer,
             commands::ssh::ssh_connect,
             commands::ssh::pty_input,
             commands::ssh::pty_resize,

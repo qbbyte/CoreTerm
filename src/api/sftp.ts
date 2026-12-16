@@ -2,7 +2,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 
-import type { FileChunk, RemoteAttrs, RemoteEntry, SftpStatus } from "../types";
+import type { ConflictInfo, FileChunk, RemoteAttrs, RemoteEntry, SftpStatus } from "../types";
 
 export const sftpStatus = (id: string) => invoke<SftpStatus>("sftp_status", { id });
 
@@ -28,28 +28,47 @@ export const sftpReadText = (
   encoding: string | null = null
 ) => invoke<FileChunk>("sftp_read_text", { id, path, offset, encoding });
 
-/** 上传前探测同名文件，返回会被覆盖的文件名。 */
+/** 上传前探测同名条目，返回双方大小与修改时间。 */
 export const sftpCheckConflict = (id: string, localPaths: string[], remoteDir: string) =>
-  invoke<string[]>("sftp_check_conflict", { id, localPaths, remoteDir });
+  invoke<ConflictInfo[]>("sftp_check_conflict", { id, localPaths, remoteDir });
 
 /**
  * 上传本地文件到远端目录，返回本批任务 id。
- * `skipCompleted` 只在失败重试 / 重启恢复时为 true：整目录里已完整落盘的文件跳过。
+ * `skipCompleted` 只在失败重试 / 重启恢复时为 true；`verify` 逐文件做 SHA-256 校验；
+ * `renameConflicts` 为 true 时同名目标自动改名保留两者。
  */
 export const sftpUpload = (
   id: string,
   localPaths: string[],
   remoteDir: string,
-  skipCompleted = false
-) => invoke<string[]>("sftp_upload", { id, localPaths, remoteDir, skipCompleted });
+  skipCompleted = false,
+  verify = false,
+  renameConflicts = false
+) =>
+  invoke<string[]>("sftp_upload", {
+    id,
+    localPaths,
+    remoteDir,
+    skipCompleted,
+    verify,
+    renameConflicts,
+  });
 
 /** 下载远端文件到本地目录，返回本批任务 id。 */
 export const sftpDownload = (
   id: string,
   remotePaths: string[],
   localDir: string,
-  skipCompleted = false
-) => invoke<string[]>("sftp_download", { id, remotePaths, localDir, skipCompleted });
+  skipCompleted = false,
+  verify = false
+) =>
+  invoke<string[]>("sftp_download", {
+    id,
+    remotePaths,
+    localDir,
+    skipCompleted,
+    verify,
+  });
 
 export const transferCancel = (tid: string) => invoke<void>("transfer_cancel", { tid });
 

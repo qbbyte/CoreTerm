@@ -10,20 +10,22 @@ import {
   clearFinished,
   canRetryTransfer,
   pauseTransfer,
+  pauseAllTransfers,
   resumePausedTransfer,
   resumeAllTransfers,
+  retryFailedTransfers,
   retryTransfer,
   retryFailedFile,
   setTaskLimit,
   moveTransfer,
   transferBlockedReason,
 } from "../store";
-import { labelOf, pctOf } from "../utils/transfer";
+import { etaOf, labelOf, pctOf } from "../utils/transfer";
 
 /** 由 DrawerShell 托管时隐藏标题行，标题与页签已经在壳上 */
 defineProps<{ embedded?: boolean }>();
 
-const filter = ref<"all" | "running" | "done">("all");
+const filter = ref<"all" | "running" | "failed" | "done">("all");
 
 /** 任务独立限速选项；0 表示跟随设置里的全局限速 */
 const TASK_LIMIT_CHOICES = [
@@ -86,6 +88,7 @@ const list = computed(() => {
         t.status === "failed"
     );
   }
+  if (filter.value === "failed") return store.transfers.filter((t) => t.status === "failed");
   return store.transfers.filter((t) => t.status === "done");
 });
 
@@ -97,6 +100,18 @@ const cancelableCount = computed(
 const resumableCount = computed(
   () => store.transfers.filter((t) => canRetryTransfer(t.id) && !transferBlockedReason(t.id)).length
 );
+const failedCount = computed(
+  () => store.transfers.filter((t) => t.status === "failed" && !!t.source).length
+);
+
+function resumeAction() {
+  if (filter.value === "failed") void retryFailedTransfers();
+  else void resumeAllTransfers();
+}
+
+function pauseAll() {
+  void pauseAllTransfers();
+}
 
 function cancelAll() {
   store.transfers
@@ -131,12 +146,30 @@ function retryTitle(id: string): string {
         <button class="seg" :class="{ 'seg-on': filter === 'running' }" @click="filter = 'running'">
           未完成
         </button>
+        <button class="seg" :class="{ 'seg-on': filter === 'failed' }" @click="filter = 'failed'">
+          失败<span v-if="failedCount" class="seg-n tabular">{{ failedCount }}</span>
+        </button>
         <button class="seg" :class="{ 'seg-on': filter === 'done' }" @click="filter = 'done'">
           已完成
         </button>
       </div>
       <span class="grow"></span>
-      <button class="link" :disabled="!resumableCount" @click="resumeAllTransfers">全部继续</button>
+      <button
+        class="link"
+        :disabled="filter === 'failed' ? !failedCount : !resumableCount"
+        @click="resumeAction"
+      >
+        {{ filter === "failed" ? "全部重试" : "全部继续" }}
+      </button>
+      <button
+        class="link icon-link"
+        :disabled="!runningCount"
+        title="全部暂停"
+        aria-label="全部暂停"
+        @click="pauseAll"
+      >
+        <Pause :size="11" :stroke-width="1.5" />
+      </button>
       <button class="link" :disabled="!cancelableCount" @click="cancelAll">全部取消</button>
       <button class="link" :disabled="!store.transfers.length" @click="clearFinished">
         清空已完成
@@ -200,7 +233,8 @@ function retryTitle(id: string): string {
               >
             </span>
             <span class="tspeed tabular">
-              {{ t.status === "running" ? fmtSpeed(t.speed) : labelOf(t.status) }}
+              <span>{{ t.status === "running" ? fmtSpeed(t.speed) : labelOf(t.status) }}</span>
+              <span v-if="etaOf(t)" class="tspeed-eta">{{ etaOf(t) }}</span>
             </span>
             <span class="tact">
               <select
@@ -345,6 +379,26 @@ function retryTitle(id: string): string {
   opacity: 0.45;
   cursor: not-allowed;
 }
+.icon-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  padding: 0;
+}
+.seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.seg-n {
+  padding: 0 3px;
+  border-radius: 6px;
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
+  font-size: 9px;
+  line-height: 12px;
+}
 
 .rows {
   flex: 1 1 auto;
@@ -353,7 +407,7 @@ function retryTitle(id: string): string {
 .task {
   position: relative;
   display: grid;
-  grid-template-columns: 12px 16px minmax(110px, 1.1fr) minmax(80px, 1fr) auto 78px auto;
+  grid-template-columns: 12px 16px minmax(110px, 1.1fr) minmax(80px, 1fr) auto 96px auto;
   align-items: center;
   gap: var(--s-2);
   height: 44px;
@@ -426,9 +480,19 @@ function retryTitle(id: string): string {
   color: var(--c-text-secondary);
 }
 .tspeed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
   font-size: var(--fs-11);
+  line-height: 1.15;
   color: var(--c-text-tertiary);
   text-align: right;
+}
+.tspeed-eta {
+  font-size: 9px;
+  color: var(--c-text-disabled);
+  white-space: nowrap;
 }
 .tact {
   display: flex;

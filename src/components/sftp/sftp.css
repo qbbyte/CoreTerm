@@ -930,3 +930,46 @@
 .sftp-edit-chip .link:hover {
   text-decoration: underline;
 }
+
+/* ---------------- 同名冲突逐文件选择 ---------------- */
+.cf.cf {
+  width: 500px;
+}
+.cf .cf-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: var(--s-2);
+}
+.cf .cf-conflicts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 240px;
+  font-family: inherit;
+}
+.cf .cf-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 92px;
+  align-items: center;
+  gap: 8px;
+  line-height: 1.5;
+}
+.cf .cf-name {
+  color: var(--c-text-primary);
+  font-family: var(--f-mono);
+}
+.cf .cf-meta {
+  color: var(--c-text-tertiary);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.cf .cf-opt {
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid var(--c-border-subtle);
+  border-radius: var(--r-xs);
+  background: var(--c-bg-sunken);
+  color: var(--c-text-secondary);
+  font-size: 11px;
+}

@@ -13,6 +13,7 @@ use russh::client::Handle;
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::OpenFlags;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 use super::ClientHandler;
@@ -58,6 +59,30 @@ pub struct RemoteEntry {
     mtime: u64,
     /// rwxr-xr-x 形式的权限串
     perm: String,
+}
+
+/// 上传前的同名冲突详情，供前端按文件选择覆盖 / 跳过 / 保留两者或只传较新文件。
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictInfo {
+    name: String,
+    local_path: String,
+    local_dir: bool,
+    local_size: u64,
+    local_mtime: u64,
+    remote_path: String,
+    remote_dir: bool,
+    remote_size: u64,
+    remote_mtime: u64,
+}
+
+/// 上传 / 下载共用的传输选项。`skip_completed` 只在重试与恢复时开启；
+/// `verify` 显式开启后每个文件提交完成会回读两侧做 SHA-256 比对。
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TransferOptions {
+    pub skip_completed: bool,
+    pub verify: bool,
+    pub rename_conflicts: bool,
 }
 
 /// 文本预览的一块。前端按 `next` 继续请求，直到 `eof`，因此能看完整文件。
@@ -853,23 +878,111 @@ fn commit_local(part: &Path, target: &Path) -> AppResult<()> {
     std::fs::rename(part, target).map_err(|e| format!("重命名临时文件失败：{e}").into())
 }
 
-/// 上传前探测远端是否已有同名条目，避免静默覆盖。
+fn unix_secs(t: std::time::SystemTime) -> u64 {
+    t.duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// 上传前探测远端是否已有同名条目，返回双方大小与修改时间，避免静默覆盖。
 pub(crate) async fn check_conflict(
     state: &SshState,
     id: &str,
     local_paths: Vec<String>,
     remote_dir: String,
-) -> AppResult<Vec<String>> {
+) -> AppResult<Vec<ConflictInfo>> {
     let sftp = session_of(state, id)?;
     let mut hit = Vec::new();
     for local in local_paths {
         let name = base_name(&local);
         let remote = join_remote(&remote_dir, &name);
-        if matches!(sftp.try_exists(remote.as_str()).await, Ok(true)) {
-            hit.push(name);
-        }
+        let Ok(remote_meta) = sftp.metadata(remote.as_str()).await else {
+            continue;
+        };
+        let local_meta = tokio::fs::metadata(&local).await.ok();
+        let local_mtime = local_meta
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .map_or(0, unix_secs);
+        hit.push(ConflictInfo {
+            name,
+            local_path: local,
+            local_dir: local_meta.as_ref().is_some_and(std::fs::Metadata::is_dir),
+            local_size: local_meta.as_ref().map_or(0, std::fs::Metadata::len),
+            local_mtime,
+            remote_path: remote,
+            remote_dir: remote_meta.file_type().is_dir(),
+            remote_size: remote_meta.size.unwrap_or(0),
+            remote_mtime: u64::from(remote_meta.mtime.unwrap_or(0)),
+        });
     }
     Ok(hit)
+}
+
+/// 单个文件读完算 SHA-256；上传与下载校验共用，避免两侧实现不一致。
+async fn sha256_reader<R: tokio::io::AsyncRead + Unpin>(mut reader: R) -> std::io::Result<String> {
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; TRANSFER_CHUNK];
+    loop {
+        let n = reader.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    Ok(out)
+}
+
+async fn hash_local(path: &Path) -> AppResult<String> {
+    let file = tokio::fs::File::open(path)
+        .await
+        .map_err(|e| format!("校验时打开本地文件失败：{e}"))?;
+    sha256_reader(file)
+        .await
+        .map_err(|e| format!("校验时读取本地文件失败：{e}").into())
+}
+
+async fn hash_remote(sftp: &SftpSession, path: &str) -> AppResult<String> {
+    let file = sftp
+        .open(path)
+        .await
+        .map_err(|e| format!("校验时打开远端文件失败：{e}"))?;
+    sha256_reader(file)
+        .await
+        .map_err(|e| format!("校验时读取远端文件失败：{e}").into())
+}
+
+/// 比对本地与远端文件内容；不一致直接报错，让该文件进入失败清单或整任务失败。
+async fn verify_local_remote(sftp: &SftpSession, local: &Path, remote: &str) -> AppResult<()> {
+    let (l, r) = tokio::try_join!(hash_local(local), hash_remote(sftp, remote))?;
+    if l != r {
+        return Err(format!("SHA-256 校验不一致：{remote}").into());
+    }
+    Ok(())
+}
+
+fn numbered_name(name: &str, n: u32) -> String {
+    match name.rfind('.') {
+        Some(i) if i > 0 => format!("{} ({n}){}", &name[..i], &name[i..]),
+        _ => format!("{name} ({n})"),
+    }
+}
+
+/// 「保留两者」时在目标目录里找第一个不存在的编号名：`a.txt` → `a (1).txt`。
+async fn unique_remote_name(sftp: &SftpSession, dir: &str, name: &str) -> String {
+    for n in 1..=9999 {
+        let candidate = numbered_name(name, n);
+        let path = join_remote(dir, &candidate);
+        if !matches!(sftp.try_exists(path.as_str()).await, Ok(true)) {
+            return candidate;
+        }
+    }
+    format!("{}-{}", uuid::Uuid::new_v4(), name)
 }
 
 /// 收尾：成功按 `size` 补满（有的服务端报的大小偏小），失败保留最后发出去的进度。
@@ -955,23 +1068,29 @@ pub(crate) fn upload(
     id: &str,
     local_paths: Vec<String>,
     remote_dir: String,
-    skip_completed: bool,
+    opts: TransferOptions,
 ) -> AppResult<Vec<String>> {
     let sftp = session_of(state, id)?;
     let mut tids = Vec::new();
 
     for local in local_paths {
         let tid = uuid::Uuid::new_v4().to_string();
-        let ctrl = register(&tid, id, skip_completed);
+        let ctrl = register(&tid, id, opts.skip_completed, opts.verify);
         tids.push(tid.clone());
 
         let sftp = sftp.clone();
         let sink = sink.clone();
         let remote_dir = remote_dir.clone();
-        let name = base_name(&local);
+        let original_name = base_name(&local);
         let path = PathBuf::from(&local);
 
         tokio::spawn(async move {
+            // 「保留两者」：目标已存在时自动找下一个编号名，目录冲突也落成独立副本
+            let name = if opts.rename_conflicts {
+                unique_remote_name(&sftp, &remote_dir, &original_name).await
+            } else {
+                original_name
+            };
             let is_dir = tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_dir());
 
             if is_dir {
@@ -1064,6 +1183,9 @@ async fn upload_one(
         commit_remote(sftp, &part, &remote).await?;
         let (mode, mtime) = std::fs::metadata(path).map_or((None, None), |m| local_attrs(&m));
         apply_remote_attrs(sftp, &remote, mode, mtime).await;
+        if ctrl.verify_sha256 {
+            verify_local_remote(sftp, path, &remote).await?;
+        }
         Ok(())
     }
     .await;
@@ -1117,13 +1239,20 @@ async fn upload_tree(
             checkpoint(sink, ctrl, &mut prog).await?;
             let dst_path = join_remote(&remote, &f.rel);
             let part = remote_part(&dst_path);
-            // 重试 / 恢复整目录时：已经完整落盘的文件直接跳过，进度照样累计
+            // 重试 / 恢复整目录时：已经完整落盘的文件直接跳过，进度照样累计；
+            // 开了 SHA-256 校验时跳过前先比对，内容不一致就老老实实重传。
             if ctrl.skip_completed && remote_file_complete(sftp, &dst_path, &part, f.size).await {
-                done += f.size;
-                prog.transferred = done;
-                prog.done_files = file_count(i + 1);
-                sink.transfer(prog.clone());
-                continue;
+                let intact = !ctrl.verify_sha256
+                    || verify_local_remote(sftp, Path::new(&f.src), &dst_path)
+                        .await
+                        .is_ok();
+                if intact {
+                    done += f.size;
+                    prog.transferred = done;
+                    prog.done_files = file_count(i + 1);
+                    sink.transfer(prog.clone());
+                    continue;
+                }
             }
             let one: AppResult<()> = async {
                 let offset = remote_resume_offset(sftp, &part, f.size).await;
@@ -1183,6 +1312,9 @@ async fn upload_tree(
                 // 单个文件收尾就替换，整目录中途失败时已传完的文件也是完整的
                 commit_remote(sftp, &part, &dst_path).await?;
                 apply_remote_attrs(sftp, &dst_path, f.mode, f.mtime).await;
+                if ctrl.verify_sha256 {
+                    verify_local_remote(sftp, Path::new(&f.src), &dst_path).await?;
+                }
                 Ok(())
             }
             .await;
@@ -1231,14 +1363,14 @@ pub(crate) fn download(
     id: &str,
     remote_paths: Vec<String>,
     local_dir: String,
-    skip_completed: bool,
+    opts: TransferOptions,
 ) -> AppResult<Vec<String>> {
     let sftp = session_of(state, id)?;
     let mut tids = Vec::new();
 
     for remote in remote_paths {
         let tid = uuid::Uuid::new_v4().to_string();
-        let ctrl = register(&tid, id, skip_completed);
+        let ctrl = register(&tid, id, opts.skip_completed, opts.verify);
         tids.push(tid.clone());
 
         let sftp = sftp.clone();
@@ -1346,6 +1478,9 @@ async fn download_one(
         if let Some(m) = rmeta {
             apply_local_attrs(target, m.permissions.map(|p| p & 0o7777), m.mtime);
         }
+        if ctrl.verify_sha256 {
+            verify_local_remote(sftp, target, remote).await?;
+        }
         Ok(())
     }
     .await;
@@ -1408,13 +1543,17 @@ async fn download_tree(
             checkpoint(sink, ctrl, &mut prog).await?;
             let dest_path = local_join(target, &f.rel);
             let part = local_part(&dest_path);
-            // 重试 / 恢复整目录时跳过上次已经完整落盘的文件
+            // 重试 / 恢复整目录时跳过上次已经完整落盘的文件；开了校验则先比对再决定是否跳过
             if ctrl.skip_completed && local_file_complete(&dest_path, &part, f.size) {
-                done += f.size;
-                prog.transferred = done;
-                prog.done_files = file_count(i + 1);
-                sink.transfer(prog.clone());
-                continue;
+                let intact = !ctrl.verify_sha256
+                    || verify_local_remote(sftp, &dest_path, &f.src).await.is_ok();
+                if intact {
+                    done += f.size;
+                    prog.transferred = done;
+                    prog.done_files = file_count(i + 1);
+                    sink.transfer(prog.clone());
+                    continue;
+                }
             }
             let one: AppResult<()> = async {
                 let offset = local_resume_offset(&part, f.size);
@@ -1469,6 +1608,9 @@ async fn download_tree(
                 out.flush().await.ok();
                 commit_local(&part, &dest_path)?;
                 apply_local_attrs(&dest_path, f.mode, f.mtime);
+                if ctrl.verify_sha256 {
+                    verify_local_remote(sftp, &dest_path, &f.src).await?;
+                }
                 Ok(())
             }
             .await;
@@ -1667,5 +1809,18 @@ mod tests {
         assert!(!local_file_complete(&target, &part, 5));
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+#[cfg(test)]
+mod conflict_tests {
+    use super::numbered_name;
+
+    #[test]
+    fn numbered_name_keeps_extension_and_handles_dotfiles() {
+        assert_eq!(numbered_name("a.txt", 1), "a (1).txt");
+        assert_eq!(numbered_name("archive.tar.gz", 2), "archive.tar (2).gz");
+        assert_eq!(numbered_name(".bashrc", 1), ".bashrc (1)");
+        assert_eq!(numbered_name("README", 1), "README (1)");
     }
 }

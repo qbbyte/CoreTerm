@@ -10,6 +10,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { getVersion } from "@tauri-apps/api/app";
 import type { Update } from "@tauri-apps/plugin-updater";
 import {
+  Bell,
   Check,
   Copy,
   Download,
@@ -19,6 +20,7 @@ import {
   Gauge,
   Info,
   KeyRound,
+  Monitor,
   RefreshCw,
   ScrollText,
   Trash2,
@@ -30,8 +32,11 @@ import {
   clearSessionLogs,
   pruneSessionLogs,
   setAutoLogDefault,
+  setCloseToTray,
   setLogKeep,
+  setNotifyTransfers,
   setTransferLimit,
+  setVerifyTransfers,
   store,
 } from "../../store";
 import { sessionsPath as sessionsPathApi } from "../../api/session";
@@ -366,12 +371,75 @@ async function clearCreds() {
         <option v-for="o in limitChoices" :key="o.value" :value="o.value">{{ o.label }}</option>
       </select>
     </label>
+
+    <div class="srow">
+      <span class="sico">
+        <Check :size="12" :stroke-width="1.5" />
+      </span>
+      <span class="slabel">完成后 SHA-256 校验</span>
+      <span class="sval">{{ store.ui.verifyTransfers ? "逐文件回读比对" : "不校验" }}</span>
+      <button
+        class="switch"
+        :class="{ on: store.ui.verifyTransfers }"
+        role="switch"
+        :aria-checked="store.ui.verifyTransfers"
+        title="开启后每个文件提交完成会回读两侧做 SHA-256 比对，不一致判失败；目录续传也会先校验再跳过"
+        @click="setVerifyTransfers(!store.ui.verifyTransfers)"
+      >
+        <i></i>
+      </button>
+    </div>
   </div>
 
   <p class="note">
     <Gauge :size="11" :stroke-width="1.6" class="note-ico" />
     上传与下载共用同一个速度上限，对所有正在进行的任务立即生效，暂停中的任务不占带宽； 1 KB/s 按
-    1024 字节/秒计算。
+    1024 字节/秒计算。SHA-256
+    校验默认关闭：开启后会额外读取两侧文件，大文件耗时约翻倍，但能确认落盘内容与源文件一致。
+  </p>
+
+  <div class="sec">窗口与通知</div>
+  <div class="card">
+    <div class="srow">
+      <span class="sico">
+        <Monitor :size="12" :stroke-width="1.5" />
+      </span>
+      <span class="slabel">关闭窗口时最小化到托盘</span>
+      <span class="sval">{{ store.ui.closeToTray ? "后台继续运行" : "直接退出" }}</span>
+      <button
+        class="switch"
+        :class="{ on: store.ui.closeToTray }"
+        role="switch"
+        :aria-checked="store.ui.closeToTray"
+        title="开启后点关闭按钮会隐藏到系统托盘，右键托盘图标可退出"
+        @click="setCloseToTray(!store.ui.closeToTray)"
+      >
+        <i></i>
+      </button>
+    </div>
+
+    <div class="srow">
+      <span class="sico">
+        <Bell :size="12" :stroke-width="1.5" />
+      </span>
+      <span class="slabel">传输完成时系统通知</span>
+      <span class="sval">目录、大文件与失败任务</span>
+      <button
+        class="switch"
+        :class="{ on: store.ui.notifyTransfers }"
+        role="switch"
+        :aria-checked="store.ui.notifyTransfers"
+        title="目录任务、16 MB 以上大文件以及失败任务结束时弹系统通知"
+        @click="setNotifyTransfers(!store.ui.notifyTransfers)"
+      >
+        <i></i>
+      </button>
+    </div>
+  </div>
+
+  <p class="note">
+    <Monitor :size="11" :stroke-width="1.6" class="note-ico" />
+    托盘图标常驻，单击即可显示主窗口；开启「关闭窗口时最小化到托盘」后，后台传输不会因为点关闭而中断。
   </p>
 
   <div class="sec">凭据</div>

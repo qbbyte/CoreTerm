@@ -17,6 +17,7 @@ import {
   History as HistoryIcon,
   Moon,
   PanelsTopLeft,
+  Radio,
   Search,
   Sun,
   X,
@@ -27,7 +28,11 @@ import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
 import {
   type SessionMeta,
+  broadcastCandidates,
   broadcastTargets,
+  selectBroadcastSibling,
+  toggleBroadcast,
+  toggleBroadcastTarget,
   deleteCredential,
   deleteKeyPassphrase,
   explain,
@@ -329,8 +334,29 @@ async function exportLog() {
   }
 }
 
-/** 分屏块之外，还能收到广播的连接数 */
+/** 当前实际会收到输入的广播目标数（只算勾选且在线的） */
 const broadcastCount = computed(() => broadcastTargets(sessionId.value).length);
+/** 可选目标清单：除当前终端外的已连接会话 */
+const bcastCandidates = computed(() => broadcastCandidates(sessionId.value));
+/** 目标勾选面板是否展开 */
+const bcastOpen = ref(false);
+/** 当前有没有同一标签的另一块分屏可作广播目标 */
+const bcastHasSibling = computed(() => {
+  const key = Object.entries(store.conns).find(([, c]) => c.sessionId === sessionId.value)?.[0];
+  if (!key) return false;
+  const base = key.split("#")[0] ?? key;
+  const sibling = key.endsWith("#split") ? base : `${base}#split`;
+  return !!store.conns[sibling]?.sessionId;
+});
+
+// 目标全被取消或目标断开后自动关广播，避免“开着但没人收”的错觉和误触
+watch(broadcastCount, (n) => {
+  if (store.ui.broadcast && n === 0) store.ui.broadcast = false;
+});
+
+function selectSiblingTarget() {
+  selectBroadcastSibling(sessionId.value);
+}
 
 /** 分屏方向下拉：一个按钮收两种方向，工具栏留给真正高频的四项 */
 const splitMenu = ref(false);
@@ -355,8 +381,9 @@ function onMenuAction(action: MenuAction) {
   }
   if (action === "broadcast") {
     menu.value = null;
-    if (!broadcastCount.value) return;
-    store.ui.broadcast = !store.ui.broadcast;
+    if (!store.ui.broadcast && !bcastCandidates.value.length) return;
+    toggleBroadcast(sessionId.value);
+    bcastOpen.value = store.ui.broadcast;
     term.value?.focus();
     return;
   }
@@ -498,12 +525,48 @@ watch(
       <button class="err-close" title="关闭" @click="errMsg = ''">×</button>
     </div>
 
-    <!-- 广播开着必须一眼能看见：这一条一旦忽略，命令会落到所有机器上 -->
-    <div v-if="store.ui.broadcast" class="bcast-bar">
-      <Radio :size="11" :stroke-width="2" />
-      <span>广播模式：输入同时发往另外 {{ broadcastCount }} 条连接，回车前确认目标</span>
-      <span class="grow"></span>
-      <button class="bcast-off" @click="store.ui.broadcast = false">关闭</button>
+    <!-- 广播开着必须一眼能看见：这一条一旦忽略，命令会落到多台机器上 -->
+    <div v-if="store.ui.broadcast" class="bcast-wrap">
+      <div class="bcast-bar">
+        <Radio :size="11" :stroke-width="2" />
+        <span>广播模式：发往另外 {{ broadcastCount }} 条连接</span>
+        <span class="grow"></span>
+        <button class="bcast-more" @click="bcastOpen = !bcastOpen">
+          目标 {{ broadcastCount }}/{{ bcastCandidates.length }}
+        </button>
+        <button
+          class="bcast-off"
+          @click="
+            store.ui.broadcast = false;
+            bcastOpen = false;
+          "
+        >
+          关闭
+        </button>
+      </div>
+      <div v-if="bcastOpen" class="bcast-panel">
+        <div class="bcast-panel-head">
+          <span>勾选广播目标</span>
+          <button
+            class="bcast-sibling"
+            :disabled="!bcastHasSibling"
+            title="只发给同一标签分屏的另一块终端"
+            @click="selectSiblingTarget"
+          >
+            仅当前分屏
+          </button>
+        </div>
+        <p v-if="!bcastCandidates.length" class="bcast-empty">没有其它已连接会话</p>
+        <label v-for="c in bcastCandidates" :key="c.key" class="bcast-row">
+          <input
+            type="checkbox"
+            :checked="store.ui.broadcastSelected.includes(c.key)"
+            @change="toggleBroadcastTarget(c.key)"
+          />
+          <span class="bcast-name ellipsis">{{ c.name }}</span>
+          <span v-if="c.group" class="bcast-group ellipsis">{{ c.group }}</span>
+        </label>
+      </div>
     </div>
 
     <TerminalFindBar

@@ -3,7 +3,9 @@
 use tauri::{AppHandle, State};
 
 use crate::adapters::tauri_sink::sink_of;
-use crate::domain::ssh::sftp::{self, FileChunk, RemoteAttrs, RemoteEntry, SftpStatus};
+use crate::domain::ssh::sftp::{
+    self, ConflictInfo, FileChunk, RemoteAttrs, RemoteEntry, SftpStatus, TransferOptions,
+};
 use crate::domain::ssh::SshState;
 use crate::error::AppResult;
 
@@ -82,14 +84,14 @@ pub async fn sftp_read_text(
     sftp::read_chunk(state.inner(), &id, path, offset, encoding).await
 }
 
-/// 上传前探测同名文件，返回会被覆盖的文件名列表。
+/// 上传前探测同名文件，返回双方大小、修改时间与目录标记。
 #[tauri::command]
 pub async fn sftp_check_conflict(
     state: State<'_, SshState>,
     id: String,
     local_paths: Vec<String>,
     remote_dir: String,
-) -> AppResult<Vec<String>> {
+) -> AppResult<Vec<ConflictInfo>> {
     sftp::check_conflict(state.inner(), &id, local_paths, remote_dir).await
 }
 
@@ -115,8 +117,10 @@ pub async fn sftp_push_from_edit(
 }
 
 /// 上传本地文件到远端目录，返回本批任务 id。
-/// `skip_completed` 仅在失败重试 / 重启恢复时为 true：整目录里已完整落盘的文件跳过。
+/// `skip_completed` 仅在失败重试 / 重启恢复时为 true；`verify` 开启后逐文件回读校验；
+/// `rename_conflicts` 为 true 时同名目标自动改名为 `name (1).ext` 保留两者。
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn sftp_upload(
     app: AppHandle,
     state: State<'_, SshState>,
@@ -124,6 +128,8 @@ pub async fn sftp_upload(
     local_paths: Vec<String>,
     remote_dir: String,
     skip_completed: bool,
+    verify: bool,
+    rename_conflicts: bool,
 ) -> AppResult<Vec<String>> {
     sftp::upload(
         sink_of(&app),
@@ -131,7 +137,11 @@ pub async fn sftp_upload(
         &id,
         local_paths,
         remote_dir,
-        skip_completed,
+        TransferOptions {
+            skip_completed,
+            verify,
+            rename_conflicts,
+        },
     )
 }
 
@@ -144,6 +154,7 @@ pub async fn sftp_download(
     remote_paths: Vec<String>,
     local_dir: String,
     skip_completed: bool,
+    verify: bool,
 ) -> AppResult<Vec<String>> {
     sftp::download(
         sink_of(&app),
@@ -151,7 +162,11 @@ pub async fn sftp_download(
         &id,
         remote_paths,
         local_dir,
-        skip_completed,
+        TransferOptions {
+            skip_completed,
+            verify,
+            rename_conflicts: false,
+        },
     )
 }
 

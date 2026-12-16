@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import type { TransferTask } from "../types";
-import { canRetryTask, labelOf, moveBefore, pairTransferSources, pctOf } from "./transfer";
+import {
+  canRetryTask,
+  etaOf,
+  labelOf,
+  moveBefore,
+  pairTransferSources,
+  pctOf,
+  shouldNotifyTask,
+  transferNotice,
+} from "./transfer";
 
 function task(patch: Partial<TransferTask>): TransferTask {
   return {
@@ -103,5 +112,44 @@ describe("pairTransferSources", () => {
     expect(pairTransferSources(["", "b.txt"], ["t1", "t2"])).toEqual([
       { tid: "t2", source: "b.txt" },
     ]);
+  });
+});
+
+describe("传输系统通知", () => {
+  it("小文件完成不打扰，目录 / 大文件 / 失败才通知", () => {
+    expect(shouldNotifyTask(task({ status: "done", files: 1, size: 1024 }))).toBe(false);
+    expect(shouldNotifyTask(task({ status: "done", files: 3, size: 1024 }))).toBe(true);
+    expect(shouldNotifyTask(task({ status: "done", files: 1, size: 32 * 1024 * 1024 }))).toBe(true);
+    expect(shouldNotifyTask(task({ status: "failed", files: 1, size: 1 }))).toBe(true);
+    expect(shouldNotifyTask(task({ status: "running", files: 3, size: 100 }))).toBe(false);
+  });
+
+  it("完成与失败文案带名称和详情", () => {
+    expect(
+      transferNotice(task({ status: "done", name: "dist", files: 4, doneFiles: 4, size: 2048 }))
+    ).toEqual({ title: "传输完成", body: "dist · 4 个文件 · 2.0 KB" });
+    expect(transferNotice(task({ status: "failed", name: "a.log", error: "权限不足" }))).toEqual({
+      title: "传输失败",
+      body: "a.log · 权限不足",
+    });
+    expect(transferNotice(task({ status: "paused" }))).toBeNull();
+  });
+});
+
+describe("etaOf", () => {
+  it("按剩余字节与速度给出分秒 / 时分秒", () => {
+    expect(etaOf(task({ status: "running", size: 2000, transferred: 1000, speed: 500 }))).toBe(
+      "剩余 00:02"
+    );
+    expect(etaOf(task({ status: "running", size: 3600, transferred: 0, speed: 1 }))).toBe(
+      "剩余 1:00:00"
+    );
+  });
+
+  it("暂停、无速度、已传完或无总量时不显示", () => {
+    expect(etaOf(task({ status: "paused", size: 2000, transferred: 1000, speed: 500 }))).toBe("");
+    expect(etaOf(task({ status: "running", size: 2000, transferred: 1000, speed: 0 }))).toBe("");
+    expect(etaOf(task({ status: "running", size: 0, transferred: 0, speed: 500 }))).toBe("");
+    expect(etaOf(task({ status: "running", size: 100, transferred: 100, speed: 500 }))).toBe("");
   });
 });

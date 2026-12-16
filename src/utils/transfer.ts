@@ -6,6 +6,7 @@
  */
 
 import type { TransferTask } from "../types";
+import { humanBytes } from "./bytes";
 
 type PctInput = Pick<TransferTask, "size" | "transferred" | "status">;
 
@@ -46,6 +47,42 @@ export function moveBefore<T extends { id: string }>(list: T[], fromId: string, 
   const [item] = next.splice(from, 1);
   next.splice(from < to ? to - 1 : to, 0, item);
   return next;
+}
+
+/** 运行中任务的预计剩余时间；暂停、未知总量或测速为 0 时返回空串 */
+export function etaOf(t: Pick<TransferTask, "status" | "size" | "transferred" | "speed">): string {
+  if (t.status !== "running" || !(t.speed > 0) || t.size <= t.transferred) return "";
+  const total = Math.ceil((t.size - t.transferred) / t.speed);
+  if (total >= 100 * 3600) return "剩余 99h+";
+  const p = (n: number) => String(n).padStart(2, "0");
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return h > 0 ? `剩余 ${h}:${p(m)}:${p(s)}` : `剩余 ${p(m)}:${p(s)}`;
+}
+
+/** 目录任务、大文件或失败任务才值得弹系统通知，零碎小文件不打扰 */
+const NOTIFY_MIN_BYTES = 16 * 1024 * 1024;
+
+export function shouldNotifyTask(t: Pick<TransferTask, "status" | "files" | "size">): boolean {
+  if (t.status === "failed") return true;
+  if (t.status !== "done") return false;
+  return t.files > 1 || t.size >= NOTIFY_MIN_BYTES;
+}
+
+/** 系统通知的标题与正文；非结束态返回 null */
+export function transferNotice(t: TransferTask): { title: string; body: string } | null {
+  if (t.status === "done") {
+    const detail =
+      t.files > 1
+        ? `${Math.min(t.doneFiles || t.files, t.files)} 个文件 · ${humanBytes(t.size)}`
+        : humanBytes(t.size);
+    return { title: "传输完成", body: `${t.name} · ${detail}` };
+  }
+  if (t.status === "failed") {
+    return { title: "传输失败", body: `${t.name}${t.error ? ` · ${t.error}` : ""}` };
+  }
+  return null;
 }
 
 /**

@@ -2,4 +2,5 @@
 //!
 //! 目前只有 Tauri 一种宿主；将来要加 CLI 或 TUI 时，在这里补一个实现即可。
 
+pub mod desktop;
 pub mod tauri_sink;

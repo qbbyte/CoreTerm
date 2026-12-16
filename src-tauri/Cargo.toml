@@ -14,7 +14,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -28,6 +28,7 @@ chardetng = "0.1"
 uuid = { version = "1", features = ["v4"] }
 russh-sftp = "4.0.0"
 tauri-plugin-dialog = "2.0.0-rc.8"
+tauri-plugin-notification = "2"
 tauri-plugin-clipboard-manager = "2"
 # 自动更新：检查 latest.json、下载并安装新版本
 tauri-plugin-updater = "2"
@@ -38,6 +39,7 @@ portable-pty = "0.9.0"
 # 复用系统 known_hosts：HashKnownHosts 条目用 HMAC-SHA1 校验
 hmac = "0.12"
 sha1 = "0.10"
+sha2 = "0.10"
 # 生成 ed25519 密钥时需要密码学安全的随机源
 rand = "0.8"
 

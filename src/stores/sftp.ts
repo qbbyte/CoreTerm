@@ -24,7 +24,7 @@ import {
   sftpStatus,
   sftpUpload,
 } from "../api/sftp";
-import type { RemoteAttrs, RemoteEntry } from "../types";
+import type { ConflictChoice, ConflictInfo, RemoteAttrs, RemoteEntry } from "../types";
 import { recordStartedTransfers } from "./transferQueue";
 import { b64ToBytes, makeDecoder } from "../utils/bytes";
 import { errText } from "../utils/error";
@@ -296,14 +296,13 @@ export async function uploadLocalPaths(paths: string[]) {
   await uploadPaths(paths);
 }
 
-/** 上传一批本地绝对路径（选择器与拖拽共用）：先探同名，再决定是否弹冲突确认 */ export async function uploadPaths(
-  paths: string[]
-) {
+/** 上传一批本地绝对路径（选择器与拖拽共用）：先探同名，再决定是否弹冲突确认 */
+export async function uploadPaths(paths: string[]) {
   const id = store.conn.sessionId;
   if (!id || !paths.length) return;
 
   // 先探同名，避免 create() 直接截断覆盖；探测失败按「无冲突」处理，照常上传
-  const conflicts: string[] = await sftpCheckConflict(id, paths, store.sftp.remotePath).catch(
+  const conflicts: ConflictInfo[] = await sftpCheckConflict(id, paths, store.sftp.remotePath).catch(
     () => []
   );
 
@@ -314,23 +313,35 @@ export async function uploadLocalPaths(paths: string[]) {
   await startUpload(id, paths, store.sftp.remotePath);
 }
 
-/** 冲突弹窗的选择：覆盖同名，或跳过同名 */
-export async function resolveUpload(mode: "overwrite" | "skip") {
+/**
+ * 冲突弹窗的选择：按文件处理。
+ * 覆盖 / 无冲突走普通上传；「保留两者」单独一批交给后端自动改名，避免互相顶掉。
+ */
+export async function resolveUploadChoices(choices: Record<string, ConflictChoice>) {
   const pending = store.sftp.pendingUpload;
   const id = store.conn.sessionId;
   store.sftp.pendingUpload = null;
   if (!pending || !id) return;
 
-  const paths =
-    mode === "skip"
-      ? pending.paths.filter((p) => {
-          const name = p.split(/[\\/]/).filter(Boolean).pop() ?? p;
-          return !pending.conflicts.includes(name);
-        })
-      : pending.paths;
+  const conflictByPath = new Map(pending.conflicts.map((c) => [c.localPath, c]));
+  const overwrite: string[] = [];
+  const keep: string[] = [];
+  for (const p of pending.paths) {
+    const c = conflictByPath.get(p);
+    if (!c) {
+      overwrite.push(p);
+      continue;
+    }
+    const choice = choices[p] ?? "skip";
+    if (choice === "overwrite") overwrite.push(p);
+    else if (choice === "keep") keep.push(p);
+  }
 
-  if (!paths.length) return;
-  await startUpload(id, paths, store.sftp.remotePath);
+  const jobs: Promise<void>[] = [];
+  if (overwrite.length) jobs.push(startUpload(id, overwrite, store.sftp.remotePath));
+  if (keep.length)
+    jobs.push(startUpload(id, keep, store.sftp.remotePath, { renameConflicts: true }));
+  await Promise.all(jobs);
 }
 
 /** 稳定会话标识：当前活动标签 id 即会话配置 id，用于队列持久化后找回连接 */
@@ -338,14 +349,26 @@ function currentSessionKey(): string {
   return store.activeTab || "";
 }
 
-function startUpload(id: string, paths: string[], remoteDir: string) {
-  return sftpUpload(id, paths, remoteDir, false).then((tids) => {
+function startUpload(
+  id: string,
+  paths: string[],
+  remoteDir: string,
+  opts: { renameConflicts?: boolean } = {}
+) {
+  return sftpUpload(
+    id,
+    paths,
+    remoteDir,
+    false,
+    store.ui.verifyTransfers,
+    opts.renameConflicts === true
+  ).then((tids) => {
     recordStartedTransfers(currentSessionKey(), "up", paths, remoteDir, tids);
   });
 }
 
 function startDownload(id: string, paths: string[], localDir: string) {
-  return sftpDownload(id, paths, localDir, false).then((tids) => {
+  return sftpDownload(id, paths, localDir, false, store.ui.verifyTransfers).then((tids) => {
     recordStartedTransfers(currentSessionKey(), "down", paths, localDir, tids);
   });
 }

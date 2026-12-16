@@ -16,7 +16,7 @@ import { ArrowDownToLine, ArrowUpFromLine, CloudUpload } from "lucide-vue-next";
 import {
   downloadToLocalDir,
   refreshDir,
-  resolveUpload,
+  resolveUploadChoices,
   stopEditWatch,
   store,
   toggleDual,
@@ -236,11 +236,7 @@ const editState = computed(() => {
     />
 
     <!-- 同名覆盖确认：覆盖会丢原文件，必须显式点头 -->
-    <SftpConflictDialog
-      @skip="resolveUpload('skip')"
-      @overwrite="resolveUpload('overwrite')"
-      @close="store.sftp.pendingUpload = null"
-    />
+    <SftpConflictDialog @resolve="resolveUploadChoices" @close="store.sftp.pendingUpload = null" />
 
     <!-- 权限 / 属主：右键「权限与属主」打开 -->
     <SftpPermDialog

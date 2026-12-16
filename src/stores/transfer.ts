@@ -7,12 +7,23 @@
  */
 
 import { listen } from "@tauri-apps/api/event";
-import type { TransferProgressEvent } from "../types";
+import { notifyTransfer } from "../api/desktop";
+import type { TransferTask, TransferProgressEvent } from "../types";
+import { shouldNotifyTask, transferNotice } from "../utils/transfer";
 import { pushLog } from "./eventlog";
 import { refreshDir } from "./sftp";
+import { store } from "./state";
 import { applyTransferProgress } from "./transferQueue";
 
 const speedTrack = new Map<string, { t: number; bytes: number; speed: number }>();
+
+/** 结束态任务按需弹系统通知；用户在设置里关掉后完全不打扰 */
+function maybeNotify(task: TransferTask) {
+  if (!store.ui.notifyTransfers || !shouldNotifyTask(task)) return;
+  const notice = transferNotice(task);
+  if (!notice) return;
+  void notifyTransfer(notice.title, notice.body).catch(() => {});
+}
 
 export async function initTransferEvents() {
   try {
@@ -43,8 +54,10 @@ export async function initTransferEvents() {
       if (p.status === "done") {
         refreshDir();
         pushLog("info", "传输", `完成 ${task.name}`);
+        maybeNotify(task);
       } else if (p.status === "failed") {
         pushLog("error", "传输", `失败 ${task.name}${task.error ? ` · ${task.error}` : ""}`);
+        maybeNotify(task);
       } else if (p.status === "cancelled") {
         pushLog("info", "传输", `已取消 ${task.name}`);
       }
