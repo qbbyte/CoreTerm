@@ -326,6 +326,7 @@ export async function resolveUploadChoices(choices: Record<string, ConflictChoic
   const conflictByPath = new Map(pending.conflicts.map((c) => [c.localPath, c]));
   const overwrite: string[] = [];
   const keep: string[] = [];
+  const newerDirs: string[] = [];
   for (const p of pending.paths) {
     const c = conflictByPath.get(p);
     if (!c) {
@@ -335,12 +336,15 @@ export async function resolveUploadChoices(choices: Record<string, ConflictChoic
     const choice = choices[p] ?? "skip";
     if (choice === "overwrite") overwrite.push(p);
     else if (choice === "keep") keep.push(p);
+    else if (choice === "newer") newerDirs.push(p);
   }
 
   const jobs: Promise<void>[] = [];
   if (overwrite.length) jobs.push(startUpload(id, overwrite, store.sftp.remotePath));
   if (keep.length)
     jobs.push(startUpload(id, keep, store.sftp.remotePath, { renameConflicts: true }));
+  if (newerDirs.length)
+    jobs.push(startUpload(id, newerDirs, store.sftp.remotePath, { syncNewer: true }));
   await Promise.all(jobs);
 }
 
@@ -353,7 +357,7 @@ function startUpload(
   id: string,
   paths: string[],
   remoteDir: string,
-  opts: { renameConflicts?: boolean } = {}
+  opts: { renameConflicts?: boolean; syncNewer?: boolean } = {}
 ) {
   return sftpUpload(
     id,
@@ -361,7 +365,8 @@ function startUpload(
     remoteDir,
     false,
     store.ui.verifyTransfers,
-    opts.renameConflicts === true
+    opts.renameConflicts === true,
+    opts.syncNewer === true
   ).then((tids) => {
     recordStartedTransfers(currentSessionKey(), "up", paths, remoteDir, tids);
   });

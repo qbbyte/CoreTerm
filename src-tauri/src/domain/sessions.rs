@@ -148,6 +148,15 @@ fn strip_secrets(meta: &mut SessionMeta) {
         meta.proxy = None;
         return;
     }
+    if let Some(ProxySpec::Chain { hops }) = meta.proxy.as_mut() {
+        for hop in hops {
+            hop.password.clear();
+            if hop.key_passphrase.as_deref().is_some_and(|p| !p.is_empty()) {
+                hop.key_passphrase = None;
+            }
+        }
+        return;
+    }
     if let Some(ProxySpec::Jump {
         password,
         key_passphrase,

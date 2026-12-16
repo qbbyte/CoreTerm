@@ -370,3 +370,69 @@
   opacity: 0.6;
   cursor: not-allowed;
 }
+
+/* 逐跳连接测试结果：紧凑卡片，失败阶段标红 */
+.probe-btn {
+  margin-right: auto;
+}
+.probe {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--c-border-subtle);
+  border-radius: var(--r-md);
+  background: var(--c-bg-subtle);
+  font-size: var(--fs-11);
+}
+.probe.bad {
+  border-color: rgba(214, 92, 92, 0.35);
+  background: var(--c-danger-soft);
+}
+.probe-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--c-text-primary);
+}
+.probe.bad .probe-head {
+  color: var(--c-danger);
+}
+.probe-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.probe-item {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1.1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  line-height: 1.55;
+}
+.probe-dot {
+  color: var(--c-success, #2f9e6e);
+  font-family: var(--f-mono);
+}
+.probe-item.bad .probe-dot,
+.probe-item.bad .probe-label {
+  color: var(--c-danger);
+}
+.probe-label {
+  color: var(--c-text-secondary);
+}
+.probe-detail {
+  color: var(--c-text-tertiary);
+  font-family: var(--f-mono);
+  font-size: 10px;
+}
+.probe-err {
+  margin: 0;
+  color: var(--c-danger);
+  line-height: 1.55;
+}

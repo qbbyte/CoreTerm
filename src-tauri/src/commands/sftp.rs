@@ -118,9 +118,11 @@ pub async fn sftp_push_from_edit(
 
 /// 上传本地文件到远端目录，返回本批任务 id。
 /// `skip_completed` 仅在失败重试 / 重启恢复时为 true；`verify` 开启后逐文件回读校验；
-/// `rename_conflicts` 为 true 时同名目标自动改名为 `name (1).ext` 保留两者。
+/// `rename_conflicts` 为 true 时同名目标自动改名为 `name (1).ext` 保留两者；
+/// `sync_newer` 为 true 时同名目录做增量合并，远端不旧于本地的文件跳过。
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
+// 四个开关都是前端勾选项，拆成位标记反而让 invoke 参数不直观。
+#[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
 pub async fn sftp_upload(
     app: AppHandle,
     state: State<'_, SshState>,
@@ -130,6 +132,7 @@ pub async fn sftp_upload(
     skip_completed: bool,
     verify: bool,
     rename_conflicts: bool,
+    sync_newer: bool,
 ) -> AppResult<Vec<String>> {
     sftp::upload(
         sink_of(&app),
@@ -141,6 +144,7 @@ pub async fn sftp_upload(
             skip_completed,
             verify,
             rename_conflicts,
+            sync_newer,
         },
     )
 }
@@ -166,6 +170,7 @@ pub async fn sftp_download(
             skip_completed,
             verify,
             rename_conflicts: false,
+            sync_newer: false,
         },
     )
 }

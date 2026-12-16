@@ -6,9 +6,12 @@
 
 import { invoke } from "@tauri-apps/api/core";
 
-import type { ConnectOptions, ConnectResult } from "../types";
+import type { ConnectOptions, ConnectResult, ProbeResult } from "../types";
 
 export const sshConnect = (opts: ConnectOptions) => invoke<ConnectResult>("ssh_connect", { opts });
+
+/** 逐跳连接测试：只做连通与认证，不建终端 / 会话 */
+export const sshProbe = (opts: ConnectOptions) => invoke<ProbeResult>("ssh_probe", { opts });
 
 export const ptyInput = (id: string, data: string) => invoke<void>("pty_input", { id, data });
 

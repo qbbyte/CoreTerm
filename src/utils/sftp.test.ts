@@ -149,6 +149,9 @@ function conflict(patch: Partial<import("../types").ConflictInfo> = {}) {
     remoteDir: false,
     remoteSize: 8,
     remoteMtime: 100,
+    nestedConflicts: 0,
+    nestedNewer: 0,
+    nestedLimited: false,
     ...patch,
   };
 }
@@ -162,18 +165,28 @@ describe("上传冲突处理", () => {
     });
   });
 
-  it("只传较新：本地较新覆盖，远端较新跳过，目录保留两者", () => {
+  it("只传较新：本地较新覆盖，远端较新跳过，同名目录增量合并，类型不同保留两者", () => {
     const choices = newerConflictChoices([
       conflict({ localPath: "new", localMtime: 300, remoteMtime: 100 }),
       conflict({ localPath: "old", localMtime: 100, remoteMtime: 300 }),
       conflict({ localPath: "unknown", remoteMtime: 0 }),
-      conflict({ localPath: "dir", remoteDir: true, localMtime: 300, remoteMtime: 100 }),
+      conflict({
+        localPath: "dir",
+        localDir: true,
+        remoteDir: true,
+        localMtime: 100,
+        remoteMtime: 300,
+        nestedConflicts: 3,
+        nestedNewer: 1,
+      }),
+      conflict({ localPath: "mixed", localDir: true, remoteDir: false }),
     ]);
     expect(choices).toEqual({
       new: "overwrite",
       old: "skip",
       unknown: "overwrite",
-      dir: "keep",
+      dir: "newer",
+      mixed: "keep",
     });
   });
 });

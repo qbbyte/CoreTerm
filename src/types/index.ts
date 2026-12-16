@@ -97,8 +97,13 @@ export type ProxyConfig =
       password?: string;
       /** 是否把跳板机密码存入系统凭据库 */
       savePassword?: boolean;
+      /** 这一跳的认证方式；缺省继承目标会话 */
+      authType?: HopAuthType;
     }
   | { kind: "chain"; hops: HopConfig[] };
+
+/** 跳板每一跳的认证方式：继承目标会话 / 密码或键盘交互 / 私钥 / 系统 ssh-agent */
+export type HopAuthType = "inherit" | "password" | "key" | "agent";
 
 /** 跳板链的一跳，字段与单跳板机同构 */
 export interface HopConfig {
@@ -110,6 +115,20 @@ export interface HopConfig {
   /** 只在连接时内存里带，不写进 sessions.json */
   password?: string;
   savePassword?: boolean;
+  authType?: HopAuthType;
+}
+
+/** 逐跳连接测试的一个阶段 */
+export interface ProbeStage {
+  label: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface ProbeResult {
+  ok: boolean;
+  stages: ProbeStage[];
+  error: string | null;
 }
 
 /** `~/.ssh/config` 里的一个 Host 块，来自 `ssh_config_scan`。 */
@@ -396,9 +415,16 @@ export interface ConflictInfo {
   remoteDir: boolean;
   remoteSize: number;
   remoteMtime: number;
+  /** 同名目录内部还会撞上的同名文件数（最多扫描 1000 个） */
+  nestedConflicts: number;
+  /** 其中本地较新或大小不同的文件数 */
+  nestedNewer: number;
+  /** 目录内文件超过扫描上限，nestedConflicts 只是下限 */
+  nestedLimited: boolean;
 }
 
-export type ConflictChoice = "overwrite" | "skip" | "keep";
+/** overwrite 覆盖；skip 跳过；keep 保留两者；newer 仅用于同名目录增量合并 */
+export type ConflictChoice = "overwrite" | "skip" | "keep" | "newer";
 
 /** 上传时发现同名条目，等用户按文件决定覆盖、跳过或保留两者。 */
 export interface PendingUpload {

@@ -64,6 +64,16 @@ pub async fn ssh_disconnect(
     localterm::close(local.inner(), &id).await
 }
 
+/// 逐跳连接测试：不建立终端，只验证链路每一跳的连通与认证，返回各阶段结果。
+#[tauri::command]
+pub async fn ssh_probe(
+    app: AppHandle,
+    state: State<'_, SshState>,
+    opts: ConnectOpts,
+) -> AppResult<ssh::ProbeResult> {
+    Ok(ssh::probe(state.inner(), sink_of(&app), opts).await)
+}
+
 /// 回答服务端的交互式认证提问（OTP / 2FA）。
 ///
 /// `responses` 为 `null` 表示用户放弃输入：后端立刻把这次认证判为失败，

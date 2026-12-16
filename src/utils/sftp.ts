@@ -133,7 +133,8 @@ export function moveTargetPath(entry: { name: string }, targetDir: string): stri
 
 /**
  * 「只传较新文件」的逐文件选择：
- * - 目录不使用 mtime 比较，直接保留两者，避免把旧目录内容合进远端；
+ * - 同名目录选「仅同步较新」（增量合并，目录内不旧于本地的文件跳过）；
+ * - 目录与文件类型不一致时保留两者，避免覆盖后结构对不上；
  * - 文件本地 mtime 比远端新（或远端拿不到 mtime）就覆盖，否则跳过。
  */
 export function newerConflictChoices(
@@ -141,7 +142,8 @@ export function newerConflictChoices(
 ): Record<string, ConflictChoice> {
   const out: Record<string, ConflictChoice> = {};
   for (const c of conflicts) {
-    if (c.localDir || c.remoteDir) out[c.localPath] = "keep";
+    if (c.localDir && c.remoteDir) out[c.localPath] = "newer";
+    else if (c.localDir || c.remoteDir) out[c.localPath] = "keep";
     else if (c.remoteMtime <= 0 || c.localMtime > c.remoteMtime) out[c.localPath] = "overwrite";
     else out[c.localPath] = "skip";
   }

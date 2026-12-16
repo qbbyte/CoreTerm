@@ -206,7 +206,13 @@ export function useConnection(opts: {
       const hops = await Promise.all(
         base.hops.map(async (h) => {
           const next = { ...h };
-          if (!next.password && !next.keyPath) {
+          const mode = next.authType ?? "inherit";
+          if (
+            mode !== "agent" &&
+            mode !== "key" &&
+            !next.password &&
+            (mode === "password" || !next.keyPath)
+          ) {
             const saved = await loadCredential({
               host: h.host,
               port: h.port,
@@ -214,7 +220,7 @@ export function useConnection(opts: {
             }).catch(() => "");
             if (saved) next.password = saved;
           }
-          if (next.keyPath && !next.keyPassphrase) {
+          if (mode !== "agent" && mode !== "password" && next.keyPath && !next.keyPassphrase) {
             const pass = await loadKeyPassphrase(next.keyPath).catch(() => "");
             if (pass) next.keyPassphrase = pass;
           }
@@ -224,7 +230,13 @@ export function useConnection(opts: {
       return { kind: "chain", hops };
     }
     const jump = { ...base };
-    if (!jump.password && !jump.keyPath) {
+    const mode = jump.authType ?? "inherit";
+    if (
+      mode !== "agent" &&
+      mode !== "key" &&
+      !jump.password &&
+      (mode === "password" || !jump.keyPath)
+    ) {
       const saved = await loadCredential({
         host: jump.host,
         port: jump.port,
@@ -232,7 +244,7 @@ export function useConnection(opts: {
       });
       if (saved) jump.password = saved;
     }
-    if (jump.keyPath && !jump.keyPassphrase) {
+    if (mode !== "agent" && mode !== "password" && jump.keyPath && !jump.keyPassphrase) {
       const pass = await loadKeyPassphrase(jump.keyPath).catch(() => "");
       if (pass) jump.keyPassphrase = pass;
     }

@@ -74,15 +74,25 @@ pub struct ConflictInfo {
     remote_dir: bool,
     remote_size: u64,
     remote_mtime: u64,
+    /// 同名目录内部还会撞上的同名文件数（最多扫 [`MAX_CONFLICT_SCAN`] 个）
+    nested_conflicts: u32,
+    /// 其中本地 mtime 更新或大小不同的文件数
+    nested_newer: u32,
+    /// 目录内文件超过扫描上限，`nested_conflicts` 只是下限
+    nested_limited: bool,
 }
 
 /// 上传 / 下载共用的传输选项。`skip_completed` 只在重试与恢复时开启；
 /// `verify` 显式开启后每个文件提交完成会回读两侧做 SHA-256 比对。
 #[derive(Clone, Copy, Debug, Default)]
+// 每个开关对应冲突弹窗里独立的一组传输策略，保持平铺便于直接对照参数。
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct TransferOptions {
     pub skip_completed: bool,
     pub verify: bool,
     pub rename_conflicts: bool,
+    /// 目录增量同步：远端已存在且不更旧的同名文件直接跳过
+    pub sync_newer: bool,
 }
 
 /// 文本预览的一块。前端按 `next` 继续请求，直到 `eof`，因此能看完整文件。
@@ -883,6 +893,83 @@ fn unix_secs(t: std::time::SystemTime) -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+const MAX_CONFLICT_SCAN: usize = 1000;
+
+/// 同名目录内部再扫一层：统计内部同名文件数与较新文件数，给冲突弹窗提示。
+/// 最多检查 [`MAX_CONFLICT_SCAN`] 个文件，避免点一下大目录先卡在探测上。
+async fn nested_conflict_summary(
+    sftp: &SftpSession,
+    local_dir: &str,
+    remote_dir: &str,
+) -> (u32, u32, bool) {
+    let root = PathBuf::from(local_dir);
+    let Ok(Ok(tree)) = tokio::task::spawn_blocking(move || walk_local(&root)).await else {
+        return (0, 0, false);
+    };
+    let limited = tree.files.len() > MAX_CONFLICT_SCAN;
+    let mut conflicts = 0u32;
+    let mut newer = 0u32;
+    for f in tree.files.iter().take(MAX_CONFLICT_SCAN) {
+        let remote = join_remote(remote_dir, &f.rel);
+        let Ok(meta) = sftp.metadata(remote.as_str()).await else {
+            continue;
+        };
+        if meta.file_type().is_dir() {
+            continue;
+        }
+        conflicts = conflicts.saturating_add(1);
+        if local_is_newer(
+            f.size,
+            f.mtime,
+            meta.size.unwrap_or(0),
+            meta.mtime.unwrap_or(0),
+        ) {
+            newer = newer.saturating_add(1);
+        }
+    }
+    (conflicts, newer, limited)
+}
+
+/// 远端是否已存在且不旧于本地同名文件：仅同步较新 / 增量合并时跳过。
+/// 两边都能拿到 mtime 时严格比较时间（同秒再比大小）；缺时间时退化为大小一致即跳过。
+fn local_is_newer(
+    local_size: u64,
+    local_mtime: Option<u32>,
+    remote_size: u64,
+    remote_mtime: u32,
+) -> bool {
+    let ltime = u64::from(local_mtime.unwrap_or(0));
+    let rtime = u64::from(remote_mtime);
+    if ltime > 0 && rtime > 0 {
+        if ltime == rtime {
+            return local_size != remote_size;
+        }
+        return ltime > rtime;
+    }
+    local_size != remote_size
+}
+
+/// 远端路径存在且内容不比本地新时应跳过。目录 / 类型不一致不跳过，交给后续覆盖或报错。
+async fn remote_not_newer(
+    sftp: &SftpSession,
+    remote: &str,
+    local_size: u64,
+    local_mtime: Option<u32>,
+) -> bool {
+    let Ok(meta) = sftp.metadata(remote).await else {
+        return false;
+    };
+    if meta.file_type().is_dir() {
+        return false;
+    }
+    !local_is_newer(
+        local_size,
+        local_mtime,
+        meta.size.unwrap_or(0),
+        meta.mtime.unwrap_or(0),
+    )
+}
+
 /// 上传前探测远端是否已有同名条目，返回双方大小与修改时间，避免静默覆盖。
 pub(crate) async fn check_conflict(
     state: &SshState,
@@ -899,20 +986,30 @@ pub(crate) async fn check_conflict(
             continue;
         };
         let local_meta = tokio::fs::metadata(&local).await.ok();
+        let local_dir = local_meta.as_ref().is_some_and(std::fs::Metadata::is_dir);
+        let remote_dir = remote_meta.file_type().is_dir();
         let local_mtime = local_meta
             .as_ref()
             .and_then(|m| m.modified().ok())
             .map_or(0, unix_secs);
+        let (nested_conflicts, nested_newer, nested_limited) = if local_dir && remote_dir {
+            nested_conflict_summary(&sftp, &local, &remote).await
+        } else {
+            (0, 0, false)
+        };
         hit.push(ConflictInfo {
             name,
             local_path: local,
-            local_dir: local_meta.as_ref().is_some_and(std::fs::Metadata::is_dir),
+            local_dir,
             local_size: local_meta.as_ref().map_or(0, std::fs::Metadata::len),
             local_mtime,
             remote_path: remote,
-            remote_dir: remote_meta.file_type().is_dir(),
+            remote_dir,
             remote_size: remote_meta.size.unwrap_or(0),
             remote_mtime: u64::from(remote_meta.mtime.unwrap_or(0)),
+            nested_conflicts,
+            nested_newer,
+            nested_limited,
         });
     }
     Ok(hit)
@@ -1075,7 +1172,7 @@ pub(crate) fn upload(
 
     for local in local_paths {
         let tid = uuid::Uuid::new_v4().to_string();
-        let ctrl = register(&tid, id, opts.skip_completed, opts.verify);
+        let ctrl = register(&tid, id, opts.skip_completed, opts.verify, opts.sync_newer);
         tids.push(tid.clone());
 
         let sftp = sftp.clone();
@@ -1254,6 +1351,14 @@ async fn upload_tree(
                     continue;
                 }
             }
+            // 增量合并（仅同步较新）：远端已存在且不旧于本地就跳过，进度按已处理补齐
+            if ctrl.sync_newer && remote_not_newer(sftp, &dst_path, f.size, f.mtime).await {
+                done += f.size;
+                prog.transferred = done;
+                prog.done_files = file_count(i + 1);
+                sink.transfer(prog.clone());
+                continue;
+            }
             let one: AppResult<()> = async {
                 let offset = remote_resume_offset(sftp, &part, f.size).await;
                 if offset > 0 {
@@ -1370,7 +1475,7 @@ pub(crate) fn download(
 
     for remote in remote_paths {
         let tid = uuid::Uuid::new_v4().to_string();
-        let ctrl = register(&tid, id, opts.skip_completed, opts.verify);
+        let ctrl = register(&tid, id, opts.skip_completed, opts.verify, false);
         tids.push(tid.clone());
 
         let sftp = sftp.clone();
@@ -1822,5 +1927,23 @@ mod conflict_tests {
         assert_eq!(numbered_name("archive.tar.gz", 2), "archive.tar (2).gz");
         assert_eq!(numbered_name(".bashrc", 1), ".bashrc (1)");
         assert_eq!(numbered_name("README", 1), "README (1)");
+    }
+}
+
+#[cfg(test)]
+mod sync_newer_tests {
+    use super::local_is_newer;
+
+    #[test]
+    fn newer_file_overwrites_older_or_skips_same_or_remote_newer() {
+        // 两边都有 mtime：严格按时间，同秒再看大小
+        assert!(local_is_newer(10, Some(200), 5, 100));
+        assert!(!local_is_newer(10, Some(100), 5, 200));
+        assert!(!local_is_newer(10, Some(100), 10, 100));
+        assert!(local_is_newer(11, Some(100), 10, 100));
+        // 缺 mtime 时退化为大小比较
+        assert!(local_is_newer(11, None, 10, 100));
+        assert!(local_is_newer(11, Some(100), 10, 0));
+        assert!(!local_is_newer(10, None, 10, 100));
     }
 }

@@ -26,6 +26,8 @@ pub(super) struct TransferControl {
     pub(super) skip_completed: bool,
     /// 每个文件提交后是否做 SHA-256 校验（显式开启，大文件会多读一遍）
     pub(super) verify_sha256: bool,
+    /// 目录增量合并：远端已存在且不旧于本地的文件跳过
+    pub(super) sync_newer: bool,
     /// 同一连接共享的并发槽：限制同时写入的大文件数，避免挤占终端与目录浏览
     slots: Arc<Semaphore>,
     /// 当前任务占着的槽位；暂停时主动释放，恢复后再抢回来
@@ -36,13 +38,19 @@ pub(super) struct TransferControl {
 }
 
 impl TransferControl {
-    fn new(slots: Arc<Semaphore>, skip_completed: bool, verify_sha256: bool) -> Self {
+    fn new(
+        slots: Arc<Semaphore>,
+        skip_completed: bool,
+        verify_sha256: bool,
+        sync_newer: bool,
+    ) -> Self {
         Self {
             cancel: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             notify: Notify::new(),
             skip_completed,
             verify_sha256,
+            sync_newer,
             slots,
             slot: tokio::sync::Mutex::new(None),
             task_limit: AtomicU64::new(0),
@@ -230,11 +238,13 @@ pub(super) fn register(
     session_id: &str,
     skip_completed: bool,
     verify_sha256: bool,
+    sync_newer: bool,
 ) -> Arc<TransferControl> {
     let ctrl = Arc::new(TransferControl::new(
         transfer_slots(session_id),
         skip_completed,
         verify_sha256,
+        sync_newer,
     ));
     if let Ok(mut m) = transfers().lock() {
         m.insert(tid.to_string(), ctrl.clone());

@@ -41,6 +41,7 @@ pub fn run() {
             commands::ssh::pty_resize,
             commands::ssh::ssh_disconnect,
             commands::ssh::ssh_auth_reply,
+            commands::ssh::ssh_probe,
             commands::localterm::local_shells,
             commands::localterm::local_open,
             commands::batch::batch_exec,

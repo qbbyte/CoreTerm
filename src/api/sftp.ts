@@ -35,7 +35,8 @@ export const sftpCheckConflict = (id: string, localPaths: string[], remoteDir: s
 /**
  * 上传本地文件到远端目录，返回本批任务 id。
  * `skipCompleted` 只在失败重试 / 重启恢复时为 true；`verify` 逐文件做 SHA-256 校验；
- * `renameConflicts` 为 true 时同名目标自动改名保留两者。
+ * `renameConflicts` 为 true 时同名目标自动改名保留两者；
+ * `syncNewer` 为 true 时同名目录增量合并（远端不旧于本地的文件跳过）。
  */
 export const sftpUpload = (
   id: string,
@@ -43,7 +44,8 @@ export const sftpUpload = (
   remoteDir: string,
   skipCompleted = false,
   verify = false,
-  renameConflicts = false
+  renameConflicts = false,
+  syncNewer = false
 ) =>
   invoke<string[]>("sftp_upload", {
     id,
@@ -52,6 +54,7 @@ export const sftpUpload = (
     skipCompleted,
     verify,
     renameConflicts,
+    syncNewer,
   });
 
 /** 下载远端文件到本地目录，返回本批任务 id。 */

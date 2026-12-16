@@ -3,7 +3,15 @@ import { ref, watch, computed } from "vue";
 import { X, FolderOpen, ChevronRight, Plus, KeyRound, Check, Copy } from "lucide-vue-next";
 import { open } from "@tauri-apps/plugin-dialog";
 import { sshKeyGenerate, sshKeyInspect } from "../api/key";
-import type { SshKeyInfo } from "../types";
+import { sshProbe } from "../api/ssh";
+import type {
+  ConnectOptions,
+  HopAuthType,
+  HopConfig,
+  ProbeResult,
+  ProxyConfig,
+  SshKeyInfo,
+} from "../types";
 import {
   store,
   dropAdhocSession,
@@ -13,7 +21,6 @@ import {
   saveCredential,
   saveKeyPassphrase,
   upsertSession,
-  type ProxyConfig,
   type SessionMeta,
 } from "../store";
 import { adhocSaveDefaults } from "../utils/adhocSave";
@@ -32,6 +39,8 @@ interface HopDraft {
   keyPath: string;
   /** 加密私钥的口令：按私钥路径托管，勾选才写入凭据库 */
   passphrase: string;
+  /** 这一跳的认证方式：inherit 继承目标 / password / key / agent */
+  authType: HopAuthType;
   savePassword: boolean;
   savePassphrase: boolean;
 }
@@ -44,6 +53,7 @@ function blankHop(): HopDraft {
     password: "",
     keyPath: "",
     passphrase: "",
+    authType: "inherit",
     savePassword: false,
     savePassphrase: false,
   };
@@ -73,6 +83,10 @@ const err = ref("");
 const busy = ref(false);
 /** 生成密钥的短忙标记：只锁那一个按钮，不影响整表单 */
 const keyBusy = ref(false);
+/** 逐跳连接测试状态 */
+const probeBusy = ref(false);
+const probeResult = ref<ProbeResult | null>(null);
+const probeErr = ref("");
 
 const proxyOpen = ref(false);
 
@@ -179,10 +193,21 @@ async function copyPublicKey() {
       host: h.host.trim(),
       port: Number(h.port) || 22,
       user: h.user.trim() || "root",
-      keyPath: h.keyPath.trim() || undefined,
+      authType: h.authType === "inherit" ? undefined : h.authType,
+      keyPath:
+        h.authType === "password" || h.authType === "agent"
+          ? undefined
+          : h.keyPath.trim() || undefined,
       // 口令随连接下发；sessions.json 里会被后端清掉，只靠凭据库托管
-      keyPassphrase: h.passphrase.trim() || undefined,
-      savePassword: h.savePassword,
+      keyPassphrase:
+        h.authType === "password" || h.authType === "agent" || h.authType === "key"
+          ? undefined
+          : h.passphrase.trim() || undefined,
+      password:
+        h.authType === "agent" || h.authType === "key" || !h.password.trim()
+          ? undefined
+          : h.password,
+      savePassword: h.authType === "key" || h.authType === "agent" ? false : h.savePassword,
     }))
     .filter((h) => h.host);
   if (!hops.length) return null;
@@ -198,6 +223,8 @@ watch(
   async (open) => {
     if (!open) return;
     err.value = "";
+    probeResult.value = null;
+    probeErr.value = "";
     // 快速连接临时会话 → 保存为会话：预填地址与账号，密码是否已托管查一次凭据库
     const adhoc = store.ui.saveAdhocId
       ? store.adhocSessions.find((s) => s.id === store.ui.saveAdhocId)
@@ -252,6 +279,7 @@ watch(
             password: "",
             keyPath: h.keyPath ?? "",
             passphrase: "",
+            authType: h.authType ?? "inherit",
             savePassword: !!h.savePassword,
             savePassphrase: false,
           }))
@@ -264,6 +292,7 @@ watch(
                 password: "",
                 keyPath: proxy.keyPath ?? "",
                 passphrase: "",
+                authType: proxy.authType ?? "inherit",
                 savePassword: !!proxy.savePassword,
                 savePassphrase: false,
               },
@@ -322,6 +351,13 @@ async function submit() {
     err.value = "每一跳都要填地址";
     return;
   }
+  const keyHop = form.value.hops.findIndex(
+    (h) => form.value.proxyKind === "jump" && h.authType === "key" && !h.keyPath.trim()
+  );
+  if (keyHop >= 0) {
+    err.value = `第 ${keyHop + 1} 跳选择私钥认证，需要填写私钥路径`;
+    return;
+  }
   busy.value = true;
   err.value = "";
   const proxy = buildProxy();
@@ -353,6 +389,7 @@ async function submit() {
     // 跳板密码不落 sessions.json，勾了记住就按每跳自己的 host/port/user 写进凭据库
     for (const h of form.value.hops) {
       if (form.value.proxyKind !== "jump" || !h.savePassword || !h.password) continue;
+      if (h.authType === "agent" || h.authType === "key") continue;
       await saveCredential(
         { host: h.host.trim(), port: Number(h.port) || 22, user: h.user.trim() || "root" },
         h.password
@@ -361,6 +398,7 @@ async function submit() {
     // 私钥口令按密钥路径托管；不勾「记住」的只随这次连接下发
     for (const h of form.value.hops) {
       if (form.value.proxyKind !== "jump" || !h.savePassphrase || !h.passphrase) continue;
+      if (h.authType === "agent" || h.authType === "password") continue;
       const keyPath = h.keyPath.trim();
       if (!keyPath) continue;
       await saveKeyPassphrase(keyPath, h.passphrase).catch(() => {});
@@ -369,6 +407,88 @@ async function submit() {
     err.value = errText(e, "保存失败");
   } finally {
     busy.value = false;
+  }
+}
+
+/** 测试前把已托管的跳板密码 / 口令补进临时副本，不会写回表单或 sessions.json */
+async function fillProbeHop(h: HopConfig): Promise<HopConfig> {
+  const next: HopConfig = { ...h };
+  const mode = next.authType ?? "inherit";
+  if (mode !== "agent" && mode !== "key" && !next.password) {
+    const saved = await loadCredential({
+      host: next.host,
+      port: next.port || 22,
+      user: next.user || "root",
+    }).catch(() => "");
+    if (saved) next.password = saved;
+  }
+  if (mode !== "agent" && mode !== "password" && next.keyPath && !next.keyPassphrase) {
+    const pass = await loadKeyPassphrase(next.keyPath).catch(() => "");
+    if (pass) next.keyPassphrase = pass;
+  }
+  return next;
+}
+
+async function proxyForProbe(proxy: ProxyConfig | null): Promise<ProxyConfig | null> {
+  if (!proxy || proxy.kind === "direct" || proxy.kind === "socks5") return proxy;
+  if (proxy.kind === "jump") {
+    const filled = await fillProbeHop(proxy);
+    return { kind: "jump", ...filled };
+  }
+  return { kind: "chain", hops: await Promise.all(proxy.hops.map((h) => fillProbeHop(h))) };
+}
+
+/** 逐跳连接测试：不建终端，只走一遍连接 / 认证并展示每一跳的阶段结果 */
+async function probeRoute() {
+  if (probeBusy.value) return;
+  if (!form.value.host.trim()) {
+    probeErr.value = "请填写主机地址";
+    return;
+  }
+  if (form.value.proxyKind === "jump" && form.value.hops.some((h) => !h.host.trim())) {
+    probeErr.value = "每一跳都要填地址";
+    return;
+  }
+  const keyHop = form.value.hops.findIndex(
+    (h) => form.value.proxyKind === "jump" && h.authType === "key" && !h.keyPath.trim()
+  );
+  if (keyHop >= 0) {
+    probeErr.value = `第 ${keyHop + 1} 跳选择私钥认证，需要填写私钥路径`;
+    return;
+  }
+  probeBusy.value = true;
+  probeErr.value = "";
+  probeResult.value = null;
+  try {
+    const host = form.value.host.trim();
+    const port = Number(form.value.port) || 22;
+    const user = form.value.user.trim() || "root";
+    let password = "";
+    if (form.value.authType !== "agent") {
+      password = await loadCredential({ host, port, user }).catch(() => "");
+    }
+    let keyPassphrase: string | null = null;
+    if (form.value.authType === "key" && form.value.keyPath.trim()) {
+      keyPassphrase = (await loadKeyPassphrase(form.value.keyPath.trim()).catch(() => "")) || null;
+    }
+    const proxy = await proxyForProbe(buildProxy());
+    const opts: ConnectOptions = {
+      host,
+      port,
+      user,
+      password,
+      keyPath: form.value.authType === "key" ? form.value.keyPath.trim() || null : null,
+      keyPassphrase,
+      useAgent: form.value.authType === "agent",
+      forwardAgent: false,
+      proxy,
+      clientId: store.ui.editing?.id ?? "",
+    };
+    probeResult.value = await sshProbe(opts);
+  } catch (e) {
+    probeErr.value = errText(e, "连接测试失败");
+  } finally {
+    probeBusy.value = false;
   }
 }
 </script>
@@ -515,23 +635,32 @@ async function submit() {
                   <input v-model.number="h.port" class="input tabular" spellcheck="false" />
                 </label>
               </div>
+              <label class="field">
+                <span class="label">这一跳的认证方式</span>
+                <select v-model="h.authType" class="input">
+                  <option value="inherit">继承目标会话</option>
+                  <option value="password">密码 / 键盘交互（含验证码）</option>
+                  <option value="key">私钥</option>
+                  <option value="agent">系统 ssh-agent</option>
+                </select>
+              </label>
               <div class="row">
                 <label class="field grow">
                   <span class="label">用户名</span>
                   <input v-model="h.user" class="input" spellcheck="false" />
                 </label>
-                <label class="field grow">
-                  <span class="label">密码</span>
+                <label v-if="h.authType !== 'agent' && h.authType !== 'key'" class="field grow">
+                  <span class="label">密码（验证码在连接时弹窗输入）</span>
                   <input
                     v-model="h.password"
                     class="input"
                     type="password"
-                    placeholder="私钥认证可留空"
+                    placeholder="留空则连接时交互输入"
                     spellcheck="false"
                   />
                 </label>
               </div>
-              <label class="field">
+              <label v-if="h.authType === 'inherit' || h.authType === 'key'" class="field">
                 <span class="label">私钥（填了就走公钥认证）</span>
                 <div class="key-row">
                   <input
@@ -545,7 +674,10 @@ async function submit() {
                   </button>
                 </div>
               </label>
-              <label v-if="h.keyPath.trim()" class="field">
+              <label
+                v-if="(h.authType === 'inherit' || h.authType === 'key') && h.keyPath.trim() !== ''"
+                class="field"
+              >
                 <span class="label">私钥口令（加密私钥才需要）</span>
                 <input
                   v-model="h.passphrase"
@@ -555,11 +687,17 @@ async function submit() {
                   spellcheck="false"
                 />
               </label>
-              <label v-if="!h.keyPath.trim()" class="check">
+              <p v-if="h.authType === 'agent'" class="note">
+                这一跳使用本机 ssh-agent 里的密钥，忽略上面的密码与私钥。
+              </p>
+              <label
+                v-if="h.authType === 'password' || (h.authType === 'inherit' && !h.keyPath.trim())"
+                class="check"
+              >
                 <input v-model="h.savePassword" type="checkbox" />
                 <span>记住这一跳的密码（存入系统凭据库）</span>
               </label>
-              <label v-else class="check">
+              <label v-else-if="h.authType !== 'agent'" class="check">
                 <input v-model="h.savePassphrase" type="checkbox" />
                 <span>记住这一跳的私钥口令（按私钥路径存入系统凭据库）</span>
               </label>
@@ -576,6 +714,7 @@ async function submit() {
             </template>
             <template v-else>
               逐跳登录，每一跳都从上一条通道里连下一跳；每台机器的指纹各按自己的记录校验。
+              每一跳可选继承目标、密码/键盘交互（含 OTP 验证码）、私钥或系统 ssh-agent。
             </template>
           </p>
         </div>
@@ -649,6 +788,31 @@ async function submit() {
         <span>自动记录终端输出（原始字节落盘，含颜色）</span>
       </label>
 
+      <div
+        v-if="probeResult || probeErr"
+        class="probe"
+        :class="{ bad: probeErr || !probeResult?.ok }"
+      >
+        <div class="probe-head">
+          <Check v-if="probeResult?.ok" :size="12" :stroke-width="2" />
+          <X v-else :size="12" :stroke-width="2" />
+          <span>{{ probeErr ? "测试失败" : probeResult?.ok ? "链路通畅" : "链路测试未通过" }}</span>
+        </div>
+        <p v-if="probeErr" class="probe-err">{{ probeErr }}</p>
+        <ul v-else-if="probeResult" class="probe-list">
+          <li
+            v-for="(s, i) in probeResult.stages"
+            :key="i"
+            class="probe-item"
+            :class="{ bad: !s.ok }"
+          >
+            <span class="probe-dot">{{ s.ok ? "✓" : "✕" }}</span>
+            <span class="probe-label">{{ s.label }}</span>
+            <span class="probe-detail ellipsis" :title="s.detail">{{ s.detail }}</span>
+          </li>
+        </ul>
+      </div>
+
       <p v-if="err" class="err">{{ err }}</p>
       <p class="note">
         <template v-if="form.authType === 'password'">
@@ -666,8 +830,11 @@ async function submit() {
     </div>
 
     <div class="dlg-foot">
-      <button class="btn-ghost" @click="close">取消</button>
-      <button class="btn-primary" :disabled="busy" @click="submit">
+      <button class="btn-ghost probe-btn" :disabled="probeBusy || busy" @click="probeRoute">
+        {{ probeBusy ? "测试中…" : "测试链路" }}
+      </button>
+      <button class="btn-ghost" :disabled="probeBusy" @click="close">取消</button>
+      <button class="btn-primary" :disabled="busy || probeBusy" @click="submit">
         {{ busy ? "保存中…" : "保存" }}
       </button>
     </div>

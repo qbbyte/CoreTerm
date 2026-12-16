@@ -262,6 +262,9 @@ pub enum ProxySpec {
         /// 是否把跳板机密码存入系统凭据库（密码本身不落 sessions.json）
         #[serde(default)]
         save_password: bool,
+        /// 这一跳的认证方式：inherit / password / key / agent；缺省沿用旧行为
+        #[serde(default)]
+        auth_type: Option<String>,
     },
     /// 跳板链：`hops[0]` 是最外一层，依次往里穿，最后到目标。
     /// 单跳也走这里；`Jump` 只为读老 `sessions.json` 保留。
@@ -285,6 +288,9 @@ pub struct HopSpec {
     pub key_passphrase: Option<String>,
     #[serde(default)]
     pub save_password: bool,
+    /// 这一跳的认证方式：inherit / password / key / agent；None 等价 inherit
+    #[serde(default)]
+    pub auth_type: Option<String>,
 }
 
 fn default_port() -> u16 {
@@ -675,26 +681,65 @@ async fn open_any(
     }
 }
 
-/// 一跳的认证参数：沿用目标会话的用 agent 开关与标签 id，其余取这一跳自己的。
-fn hop_opts(hop: &HopSpec, target: &ConnectOpts) -> ConnectOpts {
-    ConnectOpts {
+/// 一跳的认证参数：按这一跳自己的认证方式覆盖，其余取这一跳自己的。
+/// `password` 强制密码 / 键盘交互并清掉私钥；`key` 强制私钥（必须填路径）；
+/// `agent` 强制系统 ssh-agent；`inherit` / 缺省沿用目标会话的 agent 开关（旧行为）。
+fn hop_opts(hop: &HopSpec, target: &ConnectOpts) -> AppResult<ConnectOpts> {
+    let mode = hop.auth_type.as_deref().unwrap_or("inherit");
+    let (use_agent, key_path, key_passphrase, password) = match mode {
+        // 显式选了 agent / 私钥就只走那条路，不拿旁边残留的密码兜底
+        "agent" => (true, None, None, String::new()),
+        "password" => (false, None, None, hop.password.clone()),
+        "key" => {
+            if hop
+                .key_path
+                .as_deref()
+                .map(str::trim)
+                .map_or(true, str::is_empty)
+            {
+                return Err(AppError::other(format!(
+                    "跳板机 {} 选择私钥认证，但没有填写私钥路径",
+                    hop_label(hop)
+                )));
+            }
+            (
+                false,
+                hop.key_path.clone(),
+                hop.key_passphrase.clone(),
+                String::new(),
+            )
+        }
+        "inherit" | "" => (
+            target.use_agent,
+            hop.key_path.clone(),
+            hop.key_passphrase.clone(),
+            hop.password.clone(),
+        ),
+        other => {
+            return Err(AppError::other(format!(
+                "跳板机 {} 的认证方式无效：{other}",
+                hop_label(hop)
+            )));
+        }
+    };
+    Ok(ConnectOpts {
         host: hop.host.clone(),
         port: hop.port,
         user: hop.user.clone(),
-        password: hop.password.clone(),
-        key_path: hop.key_path.clone(),
-        key_passphrase: hop.key_passphrase.clone(),
+        password,
+        key_path,
+        key_passphrase,
         accept_fingerprint: target.accept_fingerprint.clone(),
         cols: target.cols,
         rows: target.rows,
-        use_agent: target.use_agent,
+        use_agent,
         // 转发只对最终会话有用；跳板机只过路，不把本机 agent 暴露给它
         forward_agent: false,
         proxy: None,
         client_id: target.client_id.clone(),
         // 跳板机不记日志：它只是过路，记下来也没有终端可对应
         log_name: None,
-    }
+    })
 }
 
 /// 主机密钥结果是一块共享的「最近一次握手结论」，换下一跳前清掉，
@@ -726,7 +771,8 @@ async fn open_via_chain(
         sink: None,
     };
     let mut handle = open_direct(state, &first.host, first.port, &hop_hs, outcome, remote).await?;
-    authenticate(&mut handle, &hop_opts(first, opts), state, sink)
+    let first_opts = hop_opts(first, opts)?;
+    authenticate(&mut handle, &first_opts, state, sink)
         .await
         .map_err(|e| AppError::other(format!("第一跳 {} 认证失败：{e}", hop_label(first))))?;
 
@@ -752,7 +798,8 @@ async fn open_via_chain(
             channel.into_stream(),
         )
         .await?;
-        authenticate(&mut next, &hop_opts(hop, opts), state, sink)
+        let hop_connect = hop_opts(hop, opts)?;
+        authenticate(&mut next, &hop_connect, state, sink)
             .await
             .map_err(|e| {
                 AppError::other(format!(
@@ -791,6 +838,339 @@ async fn open_via_chain(
     .await
 }
 
+/// 逐跳连接测试的一个阶段结果。
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeStage {
+    pub label: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
+/// 逐跳连接测试结果：不建 PTY、不登记会话，只验证每一跳连通与认证。
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeResult {
+    pub ok: bool,
+    pub stages: Vec<ProbeStage>,
+    pub error: Option<String>,
+}
+
+fn probe_stage(label: impl Into<String>, ok: bool, detail: impl Into<String>) -> ProbeStage {
+    ProbeStage {
+        label: label.into(),
+        ok,
+        detail: detail.into(),
+    }
+}
+
+/// 逐跳连接测试：按真实连接同样的底层路径走一遍，但不申请 PTY、不登记会话。
+/// 每一跳分别记录「连接 / 认证」耗时与失败原因，失败后立即停止并返回已走完的阶段。
+// 分支虽然多但每条路径都是顺序的「计时 → 记阶段」，拆开反而不好对照真实链路。
+#[allow(clippy::too_many_lines)]
+pub(crate) async fn probe(
+    state: &SshState,
+    sink: Arc<dyn EventSink>,
+    opts: ConnectOpts,
+) -> ProbeResult {
+    let outcome: Arc<Mutex<Option<KeyOutcome>>> = Arc::new(Mutex::new(None));
+    let remote: RemoteTargets = Arc::new(Mutex::new(HashMap::new()));
+    let mut stages: Vec<ProbeStage> = Vec::new();
+
+    let result: AppResult<()> = async {
+        let hop_hs = Handshake {
+            accept_fingerprint: opts.accept_fingerprint.clone(),
+            forward_agent: false,
+            sink: None,
+        };
+        match opts.proxy.as_ref() {
+            None | Some(ProxySpec::Direct) => {
+                let t = Instant::now();
+                let mut handle =
+                    open_direct(state, &opts.host, opts.port, &hop_hs, &outcome, &remote)
+                        .await
+                        .inspect_err(|e| {
+                            stages.push(probe_stage(
+                                format!("连接目标 {}:{}", opts.host, opts.port),
+                                false,
+                                e.to_string(),
+                            ));
+                        })?;
+                stages.push(probe_stage(
+                    format!("连接目标 {}:{}", opts.host, opts.port),
+                    true,
+                    format!("{} ms", t.elapsed().as_millis()),
+                ));
+                let t = Instant::now();
+                authenticate(&mut handle, &opts, state, &sink)
+                    .await
+                    .inspect_err(|e| {
+                        stages.push(probe_stage("目标认证", false, e.to_string()));
+                    })?;
+                stages.push(probe_stage(
+                    "目标认证",
+                    true,
+                    format!("{} ms", t.elapsed().as_millis()),
+                ));
+            }
+            Some(ProxySpec::Socks5 { host, port }) => {
+                let t = Instant::now();
+                let stream = proxy::socks5_stream(host, *port, &opts.host, opts.port)
+                    .await
+                    .inspect_err(|e| {
+                        stages.push(probe_stage(
+                            format!("连接 SOCKS5 代理 {host}:{port}"),
+                            false,
+                            e.to_string(),
+                        ));
+                    })?;
+                stages.push(probe_stage(
+                    format!("连接 SOCKS5 代理 {host}:{port}"),
+                    true,
+                    format!("{} ms", t.elapsed().as_millis()),
+                ));
+                let hs = Handshake {
+                    accept_fingerprint: opts.accept_fingerprint.clone(),
+                    forward_agent: false,
+                    sink: Some(sink.clone()),
+                };
+                let t = Instant::now();
+                let mut handle =
+                    open_via_stream(state, &opts.host, opts.port, &hs, &outcome, &remote, stream)
+                        .await
+                        .inspect_err(|e| {
+                            stages.push(probe_stage(
+                                format!("目标 SSH 握手 {}:{}", opts.host, opts.port),
+                                false,
+                                e.to_string(),
+                            ));
+                        })?;
+                stages.push(probe_stage(
+                    format!("目标 SSH 握手 {}:{}", opts.host, opts.port),
+                    true,
+                    format!("{} ms", t.elapsed().as_millis()),
+                ));
+                let t = Instant::now();
+                authenticate(&mut handle, &opts, state, &sink)
+                    .await
+                    .inspect_err(|e| {
+                        stages.push(probe_stage("目标认证", false, e.to_string()));
+                    })?;
+                stages.push(probe_stage(
+                    "目标认证",
+                    true,
+                    format!("{} ms", t.elapsed().as_millis()),
+                ));
+            }
+            Some(ProxySpec::Jump {
+                host,
+                port,
+                user,
+                password,
+                key_path,
+                key_passphrase,
+                auth_type,
+                ..
+            }) => {
+                let hop = HopSpec {
+                    host: host.clone(),
+                    port: *port,
+                    user: user.clone(),
+                    password: password.clone(),
+                    key_path: key_path.clone(),
+                    key_passphrase: key_passphrase.clone(),
+                    save_password: false,
+                    auth_type: auth_type.clone(),
+                };
+                probe_hops_and_target(
+                    state,
+                    &opts,
+                    &[hop],
+                    &sink,
+                    &hop_hs,
+                    &outcome,
+                    &remote,
+                    &mut stages,
+                )
+                .await?;
+            }
+            Some(ProxySpec::Chain { hops }) => {
+                probe_hops_and_target(
+                    state,
+                    &opts,
+                    hops,
+                    &sink,
+                    &hop_hs,
+                    &outcome,
+                    &remote,
+                    &mut stages,
+                )
+                .await?;
+            }
+        }
+        Ok(())
+    }
+    .await;
+
+    let error = result.err().map(|e| e.to_string());
+    ProbeResult {
+        ok: error.is_none(),
+        stages,
+        error,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn probe_hops_and_target(
+    state: &SshState,
+    opts: &ConnectOpts,
+    hops: &[HopSpec],
+    sink: &Arc<dyn EventSink>,
+    hop_hs: &Handshake,
+    outcome: &Arc<Mutex<Option<KeyOutcome>>>,
+    remote: &RemoteTargets,
+    stages: &mut Vec<ProbeStage>,
+) -> AppResult<()> {
+    let prev = probe_hops(state, opts, hops, sink, hop_hs, outcome, remote, stages).await?;
+    probe_target(state, opts, &prev, sink, outcome, remote, stages).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn probe_hops(
+    state: &SshState,
+    opts: &ConnectOpts,
+    hops: &[HopSpec],
+    sink: &Arc<dyn EventSink>,
+    hop_hs: &Handshake,
+    outcome: &Arc<Mutex<Option<KeyOutcome>>>,
+    remote: &RemoteTargets,
+    stages: &mut Vec<ProbeStage>,
+) -> AppResult<client::Handle<ClientHandler>> {
+    let mut handle: Option<client::Handle<ClientHandler>> = None;
+    for (idx, hop) in hops.iter().enumerate() {
+        let tag = format!("第 {} 跳 {}@{}:{}", idx + 1, hop.user, hop.host, hop.port);
+        let t = Instant::now();
+        let mut next = if let Some(prev) = handle.as_ref() {
+            let channel = prev
+                .channel_open_direct_tcpip(hop.host.clone(), u32::from(hop.port), "127.0.0.1", 0)
+                .await
+                .map_err(|e| {
+                    let msg = format!("上一跳无法转发到 {}: {e}", hop_label(hop));
+                    stages.push(probe_stage(format!("{tag} 连接"), false, msg.clone()));
+                    AppError::other(msg)
+                })?;
+            clear_outcome(outcome);
+            open_via_stream(
+                state,
+                &hop.host,
+                hop.port,
+                hop_hs,
+                outcome,
+                remote,
+                channel.into_stream(),
+            )
+            .await
+            .inspect_err(|e| {
+                stages.push(probe_stage(format!("{tag} 连接"), false, e.to_string()));
+            })?
+        } else {
+            clear_outcome(outcome);
+            open_direct(state, &hop.host, hop.port, hop_hs, outcome, remote)
+                .await
+                .inspect_err(|e| {
+                    stages.push(probe_stage(format!("{tag} 连接"), false, e.to_string()));
+                })?
+        };
+        stages.push(probe_stage(
+            format!("{tag} 连接"),
+            true,
+            format!("{} ms", t.elapsed().as_millis()),
+        ));
+
+        let t = Instant::now();
+        let hop_connect = hop_opts(hop, opts)?;
+        authenticate(&mut next, &hop_connect, state, sink)
+            .await
+            .inspect_err(|e| {
+                stages.push(probe_stage(format!("{tag} 认证"), false, e.to_string()));
+            })?;
+        stages.push(probe_stage(
+            format!("{tag} 认证"),
+            true,
+            format!("{} ms", t.elapsed().as_millis()),
+        ));
+        handle = Some(next);
+    }
+    handle.ok_or_else(|| AppError::other("跳板链是空的：至少需要一跳"))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn probe_target(
+    state: &SshState,
+    opts: &ConnectOpts,
+    prev: &client::Handle<ClientHandler>,
+    sink: &Arc<dyn EventSink>,
+    outcome: &Arc<Mutex<Option<KeyOutcome>>>,
+    remote: &RemoteTargets,
+    stages: &mut Vec<ProbeStage>,
+) -> AppResult<()> {
+    let label = format!("转发到目标 {}:{}", opts.host, opts.port);
+    let t = Instant::now();
+    let channel = prev
+        .channel_open_direct_tcpip(opts.host.clone(), u32::from(opts.port), "127.0.0.1", 0)
+        .await
+        .map_err(|e| {
+            let msg = format!("最后一跳无法转发到 {}:{}: {e}", opts.host, opts.port);
+            stages.push(probe_stage(label.clone(), false, msg.clone()));
+            AppError::other(msg)
+        })?;
+    stages.push(probe_stage(
+        label,
+        true,
+        format!("{} ms", t.elapsed().as_millis()),
+    ));
+
+    clear_outcome(outcome);
+    let hs = Handshake {
+        accept_fingerprint: opts.accept_fingerprint.clone(),
+        forward_agent: false,
+        sink: Some(sink.clone()),
+    };
+    let label = format!("目标 SSH 握手 {}:{}", opts.host, opts.port);
+    let t = Instant::now();
+    let mut target = open_via_stream(
+        state,
+        &opts.host,
+        opts.port,
+        &hs,
+        outcome,
+        remote,
+        channel.into_stream(),
+    )
+    .await
+    .inspect_err(|e| {
+        stages.push(probe_stage(label.clone(), false, e.to_string()));
+    })?;
+    stages.push(probe_stage(
+        label,
+        true,
+        format!("{} ms", t.elapsed().as_millis()),
+    ));
+
+    let t = Instant::now();
+    authenticate(&mut target, opts, state, sink)
+        .await
+        .inspect_err(|e| {
+            stages.push(probe_stage("目标认证", false, e.to_string()));
+        })?;
+    stages.push(probe_stage(
+        "目标认证",
+        true,
+        format!("{} ms", t.elapsed().as_millis()),
+    ));
+    Ok(())
+}
+
 fn hop_label(hop: &HopSpec) -> String {
     format!("{}@{}:{}", hop.user, hop.host, hop.port)
 }
@@ -810,6 +1190,7 @@ async fn open_via_jump(
         password,
         key_path,
         key_passphrase,
+        auth_type,
         ..
     }) = opts.proxy.as_ref()
     else {
@@ -822,22 +1203,17 @@ async fn open_via_jump(
         sink: None,
     };
     let mut jump = open_direct(state, host, *port, &jump_hs, outcome, remote).await?;
-    let jump_opts = ConnectOpts {
+    let hop = HopSpec {
         host: host.clone(),
         port: *port,
         user: user.clone(),
         password: password.clone(),
         key_path: key_path.clone(),
         key_passphrase: key_passphrase.clone(),
-        accept_fingerprint: opts.accept_fingerprint.clone(),
-        cols: opts.cols,
-        rows: opts.rows,
-        use_agent: opts.use_agent,
-        forward_agent: false,
-        proxy: None,
-        client_id: opts.client_id.clone(),
-        log_name: None,
+        save_password: false,
+        auth_type: auth_type.clone(),
     };
+    let jump_opts = hop_opts(&hop, opts)?;
     authenticate(&mut jump, &jump_opts, state, sink)
         .await
         .map_err(|e| AppError::other(format!("跳板机 {host}:{port} 认证失败：{e}")))?;
@@ -1564,6 +1940,7 @@ mod tests {
             key_path: None,
             key_passphrase: None,
             save_password: false,
+            auth_type: None,
         };
         let target = ConnectOpts {
             host: "10.0.0.9".into(),
@@ -1581,7 +1958,7 @@ mod tests {
             client_id: "tab-1".into(),
             log_name: None,
         };
-        let o = hop_opts(&hop, &target);
+        let o = hop_opts(&hop, &target).expect("继承模式应合法");
         assert!(o.use_agent);
         // 转发只给最终会话，跳板机不该拿到本机 agent
         assert!(!o.forward_agent);
@@ -1602,6 +1979,57 @@ mod tests {
         assert_eq!(got, Some(vec!["123456".to_string()]));
         // 票据只用一次：重复提交要报错，而不是悄悄吞掉
         assert!(state.answer_auth(&id, None).is_err());
+    }
+
+    #[test]
+    fn hop_opts_honors_per_hop_auth_mode() {
+        let mut hop = HopSpec {
+            host: "bastion".into(),
+            port: 22,
+            user: "ops".into(),
+            password: "hop-pass".into(),
+            key_path: Some("/k/id".into()),
+            key_passphrase: Some("pp".into()),
+            save_password: true,
+            auth_type: Some("agent".into()),
+        };
+        let mut target = ConnectOpts {
+            host: "10.0.0.9".into(),
+            port: 22,
+            user: "root".into(),
+            password: "t-pass".into(),
+            key_path: Some("/target/key".into()),
+            key_passphrase: Some("tp".into()),
+            use_agent: false,
+            forward_agent: true,
+            accept_fingerprint: None,
+            cols: 0,
+            rows: 0,
+            proxy: None,
+            client_id: "tab-1".into(),
+            log_name: None,
+        };
+        let agent = hop_opts(&hop, &target).expect("agent 模式");
+        assert!(agent.use_agent);
+        assert!(agent.key_path.is_none());
+        assert!(agent.password.is_empty());
+
+        hop.auth_type = Some("password".into());
+        target.use_agent = true;
+        let pw = hop_opts(&hop, &target).expect("密码模式");
+        assert!(!pw.use_agent);
+        assert!(pw.key_path.is_none());
+        assert_eq!(pw.password, "hop-pass");
+
+        hop.auth_type = Some("key".into());
+        let key = hop_opts(&hop, &target).expect("私钥模式");
+        assert!(!key.use_agent);
+        assert_eq!(key.key_path.as_deref(), Some("/k/id"));
+        assert_eq!(key.key_passphrase.as_deref(), Some("pp"));
+        assert!(key.password.is_empty());
+
+        hop.key_path = None;
+        assert!(hop_opts(&hop, &target).is_err(), "选了私钥却没填路径应报错");
     }
 
     #[test]
