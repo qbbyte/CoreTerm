@@ -6,7 +6,7 @@
  * 列表数据就是 store.sessions，与左侧会话树同源，不存在两套。
  */
 
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import {
   Pencil,
   Plus,
@@ -30,36 +30,72 @@ import ConfirmDialog from "./common/ConfirmDialog.vue";
 import LocalTermDialog from "./LocalTermDialog.vue";
 import { brandTint, hasBrandGlyph } from "./common/osBadge";
 import { useVirtualList } from "../composables/useVirtualList";
+import { useHostDrag } from "../composables/useHostDrag";
+import { useHostTree, RECENT_FILTER } from "../composables/useHostTree";
+import { useHostGroupEditor } from "../composables/useHostGroupEditor";
 import {
-  createGroup,
   deleteSession,
-  dissolveGroup,
-  moveGroup,
   openSession,
   probeOs,
   quickConnect,
-  regroupSessions,
-  renameGroup,
   reorderGroup,
   store,
   toggleStar,
 } from "../store";
-import {
-  assignPlan,
-  groupTree,
-  isInside,
-  leafName,
-  splitGroup,
-  underGroup,
-  type GroupNode,
-} from "../utils/groups";
+import { leafName, splitGroup, underGroup } from "../utils/groups";
 import { isImeEnter } from "../utils/keyboard";
 import type { SessionMeta } from "../types";
 
 const q = ref("");
-/** `*` 全部；`""` 未分组；其余是分组完整路径（含子树）；`__recent__` 是最近连接的伪分组 */
-const filter = ref("*");
-const RECENT_FILTER = "__recent__";
+
+// 分组树与筛选（filter / 折叠 / 最近连接 / 目录自动回退）
+const {
+  filter,
+  recentSessions,
+  recentRank,
+  collapsed,
+  treeOpen,
+  treeRows,
+  toggleNode,
+  pick,
+  filterLabel,
+} = useHostTree();
+
+// 指针拖拽移动：主机进目录、目录换父级
+const { drag, hoverPath, ghost, beginPress, isClickAfterDrag } = useHostDrag();
+
+/**
+ * 应用内确认弹窗。
+ *
+ * 原生 `confirm()` 在 WebView 里弹出的是系统对话框，和整套玻璃弹窗两个语言，
+ * 也没地方把「哪台机器、哪个目录、几台主机」排清楚；这里先把后果说明白话。
+ */
+const ask = ref<null | { title: string; detail: string; run: () => unknown }>(null);
+
+function confirmThen(title: string, detail: string, run: () => unknown) {
+  ask.value = { title, detail, run };
+}
+
+async function runAsk() {
+  const a = ask.value;
+  ask.value = null;
+  if (a) await a.run();
+}
+
+// 分组树就地编辑：新建目录、改名、解散 / 删除空目录
+const {
+  renaming,
+  renameText,
+  renameEl,
+  beginRename,
+  commitRename,
+  creating,
+  newGroupText,
+  newGroupEl,
+  beginCreate,
+  commitCreate,
+  dissolve,
+} = useHostGroupEditor({ filter, collapsed, confirmThen });
 
 // ------------------------------------------------------------ 快速连接
 const quick = ref("");
@@ -123,189 +159,7 @@ function stateOf(s: SessionMeta) {
   return { text: "已断开", cls: "off" };
 }
 
-// ------------------------------------------------------------ 分组树
-/** 树 = 会话推导出来的层级 + 用户手动建的空目录；顺序还会叠一份手动排序 */
-const tree = computed(() => groupTree(store.sessions, store.emptyGroups, store.groupOrder));
-
-/** 最近连接：只保留仍存在的会话，删掉的自动从列表里消失 */
-const recentSessions = computed(() =>
-  store.ui.recent
-    .map((id) => store.sessions.find((s) => s.id === id))
-    .filter((s): s is SessionMeta => !!s)
-);
-/** 会话 id → 最近一次连接的名次，越小越近 */
-const recentRank = computed(() => {
-  const m = new Map<string, number>();
-  store.ui.recent.forEach((id, i) => m.set(id, i));
-  return m;
-});
-
-/** 收起的目录路径；空集合就是全展开 */
-const collapsed = ref<Set<string>>(new Set());
-
-/** 分组树占 196px，窄工作区默认收起来，把宽度还给地址列 */
-const treeOpen = ref(typeof window === "undefined" ? true : window.innerWidth >= 900);
-
-/** 拍平成行来渲染：有展开/收起，就不必写递归组件 */
-const treeRows = computed(() => {
-  const out: (GroupNode & { kids: boolean })[] = [];
-  const walk = (nodes: GroupNode[]) => {
-    for (const n of nodes) {
-      out.push({ ...n, kids: n.children.length > 0 });
-      if (n.children.length && !collapsed.value.has(n.path)) walk(n.children);
-    }
-  };
-  walk(tree.value);
-  return out;
-});
-
-function toggleNode(path: string) {
-  const next = new Set(collapsed.value);
-  if (next.has(path)) next.delete(path);
-  else next.add(path);
-  collapsed.value = next;
-}
-
-function pick(path: string) {
-  filter.value = filter.value === path ? "*" : path;
-}
-
-// 选中的目录被删空（最后一台主机移走后）就退回「全部」，不留空表
-watch(tree, (nodes) => {
-  if (filter.value === "*" || filter.value === RECENT_FILTER) return;
-  const alive = (list: GroupNode[]): boolean =>
-    list.some((n) => n.path === filter.value || alive(n.children));
-  if (!alive(nodes)) filter.value = "*";
-});
-
-// 最近连接清空（会话全被删了）时，「最近连接」这个筛选项也没了，退回全部
-watch(recentSessions, (list) => {
-  if (!list.length && filter.value === RECENT_FILTER) filter.value = "*";
-});
-
-// ------------------------------------------------------- 移动（指针拖拽）
-//
-// 不用 HTML5 的 dragstart / drop：Windows 上 Tauri 必须开着原生文件拖放
-// （SFTP 从资源管理器拖文件上传靠它），而 WebView2 会连带把页面内的 HTML5
-// 拖拽吞掉，主机就拖不进目录。改成自己跟鼠标走：按下记起点，越过阈值才算
-// 拖拽，松手时用坐标反查投放目标。
-type Drag = { kind: "session"; id: string; label: string } | { kind: "group"; path: string };
-
-const drag = ref<Drag | null>(null);
-/** 当前悬停的投放目标；`__root__` 表示「全部主机」那一行（拖目录到根级） */
-const hoverPath = ref<string | null>(null);
-/** 跟手的标签：没有原生 drag image，自己画一个 */
-const ghost = ref<{ x: number; y: number; label: string } | null>(null);
-/** 已按下但还没越过阈值 —— 此时仍然是普通点击 */
-let press: { x: number; y: number; payload: Drag } | null = null;
-/**
- * 上一次拖动的结束时间。
- *
- * 不能只用一个布尔标志：拖动没落在任何目录上时也要吞掉这次点击，而 WebView2 的
- * click 可能比 mouseup 晚一拍，用时间戳判断最稳。250ms 足够覆盖，又不会挡住
- * 用户紧接着的第二次正常点击。
- */
-let dragEndedAt = 0;
-const CLICK_AFTER_DRAG_MS = 250;
-
-/** 位移小于这个值就当点击，避免手抖把「打开」变成「拖动」 */
-const DRAG_THRESHOLD = 4;
-
-/**
- * 这个目录能不能接住当前拖的东西。
- *
- * 目录不能拖进自己肚子里 —— 路径前缀替换会把整棵树搬到一个已经不存在的位置，
- * 看起来像"分组凭空消失"，实际是数据被搬没了。
- */
-function canDrop(path: string, kind: "session" | "group" | "root"): boolean {
-  const d = drag.value;
-  if (!d) return false;
-  if (kind === "root") return d.kind === "group";
-  if (d.kind === "session") return true;
-  return d.path !== path && !isInside(path, d.path);
-}
-
-function beginPress(e: MouseEvent, payload: Drag | null) {
-  if (e.button !== 0 || !payload) return;
-  // 按钮与输入框上的按下归它们自己处理
-  if ((e.target as HTMLElement).closest("button, input, a")) return;
-  // 阻止随拖动选中文字；不影响后续 click
-  e.preventDefault();
-  press = { x: e.clientX, y: e.clientY, payload };
-  window.addEventListener("mousemove", onPressMove);
-  window.addEventListener("mouseup", onPressUp);
-}
-
-function onPressMove(e: MouseEvent) {
-  if (!press) return;
-  if (!drag.value) {
-    if (
-      Math.abs(e.clientX - press.x) < DRAG_THRESHOLD &&
-      Math.abs(e.clientY - press.y) < DRAG_THRESHOLD
-    ) {
-      return;
-    }
-    drag.value = press.payload;
-    document.body.classList.add("is-dragging");
-  }
-  ghost.value = {
-    x: e.clientX,
-    y: e.clientY,
-    label: press.payload.kind === "session" ? press.payload.label : press.payload.path,
-  };
-  // 浮层不接收指针事件，因此这里拿到的一定是下面的行 / 目录节点
-  const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
-  const node = el?.closest<HTMLElement>("[data-drop]");
-  let next: string | null = null;
-  if (node) {
-    if (node.dataset.drop === "root") {
-      if (canDrop("", "root")) next = "__root__";
-    } else {
-      const path = node.dataset.dropPath ?? "";
-      if (canDrop(path, "group")) next = path;
-    }
-  }
-  hoverPath.value = next;
-}
-
-function onPressUp() {
-  const moved = !!drag.value;
-  const target = hoverPath.value;
-  const d = drag.value;
-  cleanupPress();
-  if (!moved || !d) {
-    // 没越过阈值：这是一次普通点击，放行
-    return;
-  }
-  // 只要真的拖过，无论有没有落点都挡掉紧随其后的 click：
-  // 没找到目录时松手也不该顺手打开会话
-  dragEndedAt = performance.now();
-  if (target === null) return;
-  if (d.kind === "session") {
-    if (target !== "__root__") void regroupSessions(assignPlan([d.id], target));
-  } else {
-    void moveGroup(d.path, target === "__root__" ? "" : target);
-  }
-}
-
-/** 拖动刚结束时的点击只用来收尾，不触发任何跳转 */
-function isClickAfterDrag(): boolean {
-  return performance.now() - dragEndedAt < CLICK_AFTER_DRAG_MS;
-}
-
-function cleanupPress() {
-  press = null;
-  drag.value = null;
-  hoverPath.value = null;
-  ghost.value = null;
-  document.body.classList.remove("is-dragging");
-  window.removeEventListener("mousemove", onPressMove);
-  window.removeEventListener("mouseup", onPressUp);
-}
-
-onBeforeUnmount(cleanupPress);
-
-/** 行点击：拖动收尾的那一次点击不打开会话 */
+// 上一次拖动结束后的那次 click 只用来收尾，不打开会话 / 不切筛选
 function onRowClick(s: SessionMeta) {
   if (isClickAfterDrag()) return;
   openSession(s);
@@ -314,67 +168,6 @@ function onRowClick(s: SessionMeta) {
 function onNodeClick(path: string) {
   if (isClickAfterDrag()) return;
   pick(path);
-}
-
-// ------------------------------------------------------- 改名 / 解散
-/** 正在改名的路径；`null` 表示没有在改名。不能用空串当"没在改名" —— 未分组节点的 path 就是空串 */
-const renaming = ref<string | null>(null);
-const renameText = ref("");
-/** 改名输入框；只可能有一个，直接拿 DOM 引用做聚焦与全选 */
-const renameEl = ref<HTMLInputElement | null>(null);
-
-function beginRename(path: string) {
-  renaming.value = path;
-  renameText.value = splitGroup(path).slice(-1)[0];
-  nextTick(() => renameEl.value?.select());
-}
-
-async function commitRename() {
-  const path = renaming.value;
-  const name = renameText.value.trim();
-  renaming.value = null;
-  if (path === null || !name) return;
-  await renameGroup(path, name);
-}
-
-function dissolve(path: string, total: number) {
-  confirmThen(
-    total ? `解散目录「${path}」？` : `删除空目录「${path}」？`,
-    total
-      ? `组内 ${total} 台主机退回「未分组」，主机本身不删除。`
-      : "目录里没有主机，只删掉这条目录记录。",
-    () => dissolveGroup(path)
-  );
-}
-
-// ------------------------------------------------------- 新建目录
-const creating = ref(false);
-const newGroupText = ref("");
-const newGroupEl = ref<HTMLInputElement | null>(null);
-
-function beginCreate() {
-  creating.value = true;
-  newGroupText.value = "";
-  nextTick(() => newGroupEl.value?.focus());
-}
-
-/** 建完直接选中它：空目录建出来看不见等于没建 */
-function commitCreate() {
-  const name = newGroupText.value.trim();
-  creating.value = false;
-  newGroupText.value = "";
-  if (!name) return;
-  const path = createGroup(name);
-  if (!path) return;
-  // 多级目录的祖先可能正收着，展开到它这一层
-  const open = new Set(collapsed.value);
-  let acc = "";
-  for (const part of splitGroup(path)) {
-    acc = acc ? `${acc}/${part}` : part;
-    open.delete(acc);
-  }
-  collapsed.value = open;
-  filter.value = path;
 }
 
 const rows = computed(() => {
@@ -414,14 +207,6 @@ const { el: tableEl, slice: visibleRows, offsetY, bodyH, onScroll } = useVirtual
 // 换搜索词 / 换分组后行数会变少，停在原滚动位置会渲染成空表
 watch([q, filter], () => {
   if (tableEl.value) tableEl.value.scrollTop = 0;
-});
-
-/** 顶栏那句「在哪个目录里」，多级路径下必须显式说清楚 */
-const filterLabel = computed(() => {
-  if (filter.value === "*") return "全部主机";
-  if (filter.value === RECENT_FILTER) return "最近连接";
-  if (filter.value === "") return "未分组";
-  return filter.value;
 });
 
 /** 分组列只放叶子名，完整路径进 title，窄列也不至于被截成「生产…」 */
@@ -478,24 +263,6 @@ const localOpen = ref(false);
 function edit(s: SessionMeta) {
   store.ui.editing = { ...s };
   store.ui.newSessionOpen = true;
-}
-
-/**
- * 应用内确认。
- *
- * 原生 `confirm()` 在 WebView 里弹出的是系统对话框，和整套玻璃弹窗两个语言，
- * 也没地方把「哪台机器、哪个目录、几台主机」排清楚；这里先把后果说明白话。
- */
-const ask = ref<null | { title: string; detail: string; run: () => unknown }>(null);
-
-function confirmThen(title: string, detail: string, run: () => unknown) {
-  ask.value = { title, detail, run };
-}
-
-async function runAsk() {
-  const a = ask.value;
-  ask.value = null;
-  if (a) await a.run();
 }
 
 function remove(s: SessionMeta) {
@@ -1194,10 +961,9 @@ async function probeNow(s: SessionMeta) {
 .btable-head,
 .brow {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) minmax(120px, 200px) minmax(
-      96px,
-      150px
-    ) 96px 82px 78px;
+  grid-template-columns:
+    28px minmax(0, 1fr) minmax(120px, 200px) minmax(96px, 150px)
+    96px 82px 78px;
   align-items: center;
   gap: var(--s-2);
 }

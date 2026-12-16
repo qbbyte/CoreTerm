@@ -95,10 +95,12 @@ function toHsl([r, g, b]: [number, number, number]): [number, number, number] {
   if (max === min) return [0, 0, l];
   const d = max - min;
   const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-  let h = 0;
-  if (max === R) h = ((G - B) / d + (G < B ? 6 : 0)) / 6;
-  else if (max === G) h = ((B - R) / d + 2) / 6;
-  else h = ((R - G) / d + 4) / 6;
+  const h =
+    max === R
+      ? ((G - B) / d + (G < B ? 6 : 0)) / 6
+      : max === G
+        ? ((B - R) / d + 2) / 6
+        : ((R - G) / d + 4) / 6;
   return [h, s, l];
 }
 

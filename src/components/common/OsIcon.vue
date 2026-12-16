@@ -55,7 +55,9 @@ const needsChip = computed(() => CHIP.has(slug.value));
     :title="title"
     :style="{ width: `${size}px`, height: `${size}px` }"
   >
-    <!-- 官方彩色 SVG：原样内联，viewBox 各不相同，靠 CSS 缩放 -->
+    <!-- 官方彩色 SVG：原样内联，viewBox 各不相同，靠 CSS 缩放。
+         内容是打包期 import 的本地资源，不来自用户输入，v-html 在这里是安全的 -->
+    <!-- eslint-disable-next-line vue/no-v-html -->
     <span v-if="art" class="art" v-html="art" />
 
     <!-- 没有官方图的发行版：单色字形，跟着外层 color 走 -->

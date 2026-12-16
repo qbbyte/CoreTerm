@@ -10,8 +10,8 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
-use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
@@ -19,10 +19,11 @@ use tokio::sync::mpsc;
 use super::sessionlog::{self, SessionLogState};
 use super::ssh::Cmd;
 use crate::config::{
-    DEFAULT_PTY_COLS, DEFAULT_PTY_ROWS, PTY_COLS_RANGE, PTY_ROWS_RANGE, TERM_TYPE,
+    DEFAULT_PTY_COLS, DEFAULT_PTY_ROWS, PTY_BATCH_BYTES, PTY_BATCH_DELAY, PTY_COLS_RANGE,
+    PTY_ROWS_RANGE, TERM_TYPE,
 };
 use crate::error::{AppError, AppResult};
-use crate::events::{EventSink, PtyData, PtyExit};
+use crate::events::{EventSink, PtyExit};
 
 /// 可选的本机 shell。
 #[derive(Clone, Debug, Serialize)]
@@ -168,7 +169,7 @@ pub(crate) fn open(
     drop(pair.slave);
 
     let master = pair.master;
-    let mut reader = master
+    let reader = master
         .try_clone_reader()
         .map_err(|e| AppError::other(format!("读取本机终端失败：{e}")))?;
     let mut writer = master
@@ -191,29 +192,7 @@ pub(crate) fn open(
     // 用 `std::thread::spawn` 而不是 `tokio::task::spawn_blocking`：`open` 由同步的
     // Tauri 命令直接调用，跑在 WebView 的 IPC 回调（主线程）上，那里没有 Tokio
     // runtime，`spawn_blocking` 会立刻 panic（且 panic 穿过 COM 回调会直接 abort）。
-    let read_sink = sink.clone();
-    let read_id = id.clone();
-    let read_state = state.clone();
-    // 句柄不 join：两个循环都靠 pty 关闭自然退出，应用退出时随进程回收
-    let _read_thread = std::thread::spawn(move || {
-        let mut buf = [0u8; 8192];
-        loop {
-            match reader.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => read_sink.pty_data(PtyData {
-                    id: read_id.clone(),
-                    data: B64.encode(&buf[..n]),
-                }),
-            }
-        }
-        // 读端断开 = shell 自己退出或 pty 被关：摘表并通知前端，标签随之变灰
-        read_state.drop_session(&read_id);
-        read_sink.pty_exit(PtyExit {
-            id: read_id.clone(),
-        });
-        // 顺带叫醒写循环，别让阻塞线程一直挂着
-        let _ = tx.blocking_send(Cmd::Close);
-    });
+    spawn_output_pump(reader, sink, id.clone(), state.clone(), tx);
 
     // 写循环：键盘输入、尺寸变化、关闭都从这条通道来
     let _write_thread = std::thread::spawn(move || {
@@ -246,6 +225,70 @@ pub(crate) fn open(
         shell: label,
         log_path,
     })
+}
+
+/// 输出泵：读线程只管阻塞读 pty 并把块丢进标准库通道；合包线程按与 SSH
+/// 读循环同一套策略攒批 —— 满 `PTY_BATCH_BYTES` 立刻发，否则最多等
+/// `PTY_BATCH_DELAY` —— 再经 `EventSink::pty_data` 送出。
+///
+/// 读端断开 = shell 自己退出或 pty 被关：先把最后一批数据送完，再摘表、
+/// 发 `pty_exit`（标签随之变灰），并叫醒写循环。线程句柄不 join，
+/// 随 pty 关闭自然退出，应用退出时随进程回收。
+fn spawn_output_pump(
+    mut reader: Box<dyn Read + Send>,
+    sink: Arc<dyn EventSink>,
+    id: String,
+    state: LocalState,
+    tx: mpsc::Sender<Cmd>,
+) {
+    let (batch_tx, batch_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let _read_thread = std::thread::spawn(move || {
+        let mut buf = [0u8; 8192];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if batch_tx.send(buf[..n].to_vec()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        // 丢掉发送端即关闭管道：合包线程会把剩余数据送完，再发 pty:exit
+    });
+
+    let _flush_thread = std::thread::spawn(move || {
+        let mut pending: Vec<u8> = Vec::with_capacity(PTY_BATCH_BYTES);
+        let mut closed = false;
+        // 先阻塞等第一批：没输出时不空转，也不启动计时器
+        while !closed {
+            let Ok(first) = batch_rx.recv() else {
+                break;
+            };
+            pending.extend_from_slice(&first);
+            let deadline = Instant::now() + PTY_BATCH_DELAY;
+            while pending.len() < PTY_BATCH_BYTES {
+                let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                    break;
+                };
+                match batch_rx.recv_timeout(left) {
+                    Ok(chunk) => pending.extend_from_slice(&chunk),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        closed = true;
+                        break;
+                    }
+                }
+            }
+            sink.pty_data(&id, &pending);
+            pending.clear();
+        }
+        // 数据已全部送出，摘表并通知前端，标签随之变灰
+        state.drop_session(&id);
+        sink.pty_exit(PtyExit { id: id.clone() });
+        // 顺带叫醒写循环，别让阻塞线程一直挂着
+        let _ = tx.blocking_send(Cmd::Close);
+    });
 }
 
 /// 会话里存的值 → 要启动的程序与参数。
@@ -429,14 +472,14 @@ mod tests {
 
     use super::{close, open, resolve, LocalOpts, LocalState, SessionLogState};
     use crate::events::{
-        AuthPrompt, EventSink, LogData, LogExit, Notice, PtyData, PtyExit, TransferProgress,
+        AuthPrompt, EventSink, LogData, LogExit, Notice, PtyExit, TransferProgress,
     };
 
     /// 只关心"能不能起来"，不校验输出内容：不同 shell 的提示符千差万别
     struct NullSink;
 
     impl EventSink for NullSink {
-        fn pty_data(&self, _payload: PtyData) {}
+        fn pty_data(&self, _id: &str, _bytes: &[u8]) {}
         fn pty_exit(&self, _payload: PtyExit) {}
         fn transfer(&self, _payload: TransferProgress) {}
         fn log_data(&self, _payload: LogData) {}

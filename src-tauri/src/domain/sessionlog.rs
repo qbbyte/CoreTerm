@@ -12,22 +12,24 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-
-use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 
 use crate::config::{app_dir, LOG_DIR};
 use crate::error::{AppError, AppResult};
 
-/// 会话 id → 打开着的日志文件。
+/// 单份日志的写缓冲大小。终端输出按包进来时先攒在内存里，攒满或停录时
+/// 才真正落盘，避免一条 `cat` 刷屏带出上千次小写入系统调用。
+const WRITE_BUFFER: usize = 64 * 1024;
+
+/// 会话 id → 打开着的日志文件（带缓冲）。
 ///
 /// 句柄留在表里，每条输出直接写，不重新 open：一条命令刷几千行时
 /// 反复开关文件的代价比写本身还大。
 #[derive(Debug, Default)]
 pub struct SessionLogState {
-    files: Mutex<HashMap<String, File>>,
+    files: Mutex<HashMap<String, BufWriter<File>>>,
 }
 
 /// 日志目录：`<app_dir>/logs`。
@@ -51,35 +53,35 @@ pub(crate) fn start(state: &SessionLogState, id: &str, name: &str) -> AppResult<
         .files
         .lock()
         .map_err(|_| AppError::other("会话日志表锁定失败"))?;
-    // 同一会话重复开始（理论上不会发生）：旧句柄被替换即关闭，先前的文件原样留着
-    files.insert(id.to_string(), file);
+    // 同一会话重复开始（理论上不会发生）：旧句柄被替换即关闭（BufWriter 先刷盘），先前的文件原样留着
+    files.insert(id.to_string(), BufWriter::with_capacity(WRITE_BUFFER, file));
     Ok(path.display().to_string())
 }
 
-/// 追加一段 base64 编码的输出。
+/// 追加一段原始输出字节。
 ///
-/// 解码失败（不该发生）与写失败都只是「这段没记上」，绝不能反过来影响终端：
-/// 日志是旁路功能，终端该显示什么还得显示什么。
-pub(crate) fn append_b64(state: &SessionLogState, id: &str, data: &str) {
+/// 写失败（磁盘满、文件被外部删掉）只是「这段没记上」，绝不能反过来影响终端：
+/// 日志是旁路功能，终端该显示什么还得显示什么。数据进的是缓冲，
+/// 攒满 64KB 自动落盘，停录时由 [`stop`] 刷盘并关闭。
+pub(crate) fn append(state: &SessionLogState, id: &str, bytes: &[u8]) {
     let Ok(mut files) = state.files.lock() else {
         return;
     };
     let Some(file) = files.get_mut(id) else {
         return;
     };
-    let Ok(bytes) = B64.decode(data) else {
-        return;
-    };
-    if file.write_all(&bytes).is_err() {
-        // 磁盘满、文件被外部删掉：留着句柄只会每来一包再失败一次，直接收掉这份日志
+    if file.write_all(bytes).is_err() {
+        // 写不进就收掉这份日志：留着句柄只会每来一包再失败一次
         files.remove(id);
     }
 }
 
-/// 结束记录：句柄被丢弃即关闭文件，之后同一会话的输出不再落盘。
+/// 结束记录：先刷盘再关闭文件，之后同一会话的输出不再落盘。
 pub(crate) fn stop(state: &SessionLogState, id: &str) {
     if let Ok(mut files) = state.files.lock() {
-        files.remove(id);
+        if let Some(mut file) = files.remove(id) {
+            let _ = file.flush();
+        }
     }
 }
 
@@ -172,21 +174,26 @@ mod tests {
     }
 
     #[test]
-    fn append_writes_raw_bytes_and_stop_closes() {
+    fn append_writes_raw_bytes_and_stop_flushes() {
         let dir = std::env::temp_dir().join(format!("coreterm-log-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).expect("建临时目录");
         let (path, file) = create_file(&dir, "raw").expect("建文件");
         let state = SessionLogState::default();
-        state.files.lock().unwrap().insert("sid".to_string(), file);
+        state.files.lock().unwrap().insert(
+            "sid".to_string(),
+            BufWriter::with_capacity(WRITE_BUFFER, file),
+        );
 
         // 原始字节照原样落盘：颜色转义与中文都不做任何加工
-        append_b64(&state, "sid", &B64.encode(b"\x1b[31m\xe4\xb8\xad\x1b[0m"));
+        append(&state, "sid", b"\x1b[31m\xe4\xb8\xad\x1b[0m");
+        // 只有 10 字节，还在缓冲里没落盘 —— 停录必须负责刷出去
+        append(&state, "sid", b"tail");
         stop(&state, "sid");
         // 停掉之后再来的数据不该再写进去
-        append_b64(&state, "sid", &B64.encode(b"late"));
+        append(&state, "sid", b"late");
 
         let written = fs::read(&path).expect("读回日志");
-        assert_eq!(written, b"\x1b[31m\xe4\xb8\xad\x1b[0m");
+        assert_eq!(written, b"\x1b[31m\xe4\xb8\xad\x1b[0mtail");
         let _ = fs::remove_dir_all(&dir);
     }
 }

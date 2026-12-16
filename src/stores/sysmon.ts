@@ -12,6 +12,10 @@ import { store } from "./state";
 /** 采样间隔：够看出抖动，又不至于让远端每秒跑一次 ps / df */
 const INTERVAL = 2000;
 
+/** 窗口不可见（最小化 / 被遮挡）时的采样间隔：面板看不见，没必要每 2 秒
+ *  去远端跑一遍 ps / df —— 降到 15 秒一次，既保留折线连续性也省远端进程与电量 */
+const HIDDEN_INTERVAL = 15000;
+
 /** 折线保留的点数：2 秒一个点，60 个正好 2 分钟 */
 const HIST = 60;
 
@@ -62,14 +66,27 @@ async function sampleOnce() {
   }
 }
 
-async function loop() {
-  if (!active) return;
-  await sampleOnce();
-  if (!active) return;
-  timer = window.setTimeout(() => void loop(), INTERVAL);
+/** 窗口重新可见时立刻补采一次，不用干等下一个慢节奏定时器 */
+function onVisibilityChange() {
+  if (document.hidden || !active) return;
+  // timer 为 null 说明正有一次采样在路上，它结束后会按正常节奏排下一次
+  if (timer !== null) {
+    window.clearTimeout(timer);
+    timer = null;
+    void loop();
+  }
 }
 
-/** 开始轮询：立即采一次，之后每 2 秒一次。 */
+async function loop() {
+  if (!active) return;
+  // 最小化或被遮挡时跳过采样，只留慢节奏的保活采样
+  const hidden = document.visibilityState === "hidden";
+  if (!hidden) await sampleOnce();
+  if (!active) return;
+  timer = window.setTimeout(() => void loop(), hidden ? HIDDEN_INTERVAL : INTERVAL);
+}
+
+/** 开始轮询：立即采一次，之后每 2 秒一次（窗口不可见时降到 15 秒）。 */
 export function startSampling() {
   stopSampling();
   // 本地终端没有远端 /proc：面板照常能打开，但不该发采样请求
@@ -78,11 +95,13 @@ export function startSampling() {
     return;
   }
   active = true;
+  document.addEventListener("visibilitychange", onVisibilityChange);
   void loop();
 }
 
 export function stopSampling() {
   active = false;
+  document.removeEventListener("visibilitychange", onVisibilityChange);
   if (timer !== null) {
     window.clearTimeout(timer);
     timer = null;

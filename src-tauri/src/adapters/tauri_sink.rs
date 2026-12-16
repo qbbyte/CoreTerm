@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::domain::sessionlog::{self, SessionLogState};
@@ -26,14 +27,20 @@ pub fn sink_of(app: &AppHandle) -> Arc<dyn EventSink> {
 }
 
 impl EventSink for TauriSink {
-    fn pty_data(&self, payload: PtyData) {
+    fn pty_data(&self, id: &str, bytes: &[u8]) {
         // 会话日志接在这条输出通道上：SSH 与本地终端都走 `pty:data`，
         // 在这里落一次盘两边都覆盖，不必改两个读循环。
         // 没开记录的会话在表里查不到，代价就是一次哈希查找。
         if let Some(state) = self.app.try_state::<SessionLogState>() {
-            sessionlog::append_b64(&state, &payload.id, &payload.data);
+            sessionlog::append(&state, id, bytes);
         }
-        let _ = self.app.emit(events::PTY_DATA, payload);
+        let _ = self.app.emit(
+            events::PTY_DATA,
+            PtyData {
+                id: id.to_string(),
+                data: B64.encode(bytes),
+            },
+        );
     }
 
     fn pty_exit(&self, payload: PtyExit) {

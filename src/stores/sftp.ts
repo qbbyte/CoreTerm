@@ -263,13 +263,10 @@ export async function uploadLocalPaths(paths: string[]) {
   const id = store.conn.sessionId;
   if (!id || !paths.length) return;
 
-  // 先探同名，避免 create() 直接截断覆盖
-  let conflicts: string[] = [];
-  try {
-    conflicts = await sftpCheckConflict(id, paths, store.sftp.remotePath);
-  } catch {
-    conflicts = [];
-  }
+  // 先探同名，避免 create() 直接截断覆盖；探测失败按「无冲突」处理，照常上传
+  const conflicts: string[] = await sftpCheckConflict(id, paths, store.sftp.remotePath).catch(
+    () => []
+  );
 
   if (conflicts.length) {
     store.sftp.pendingUpload = { paths, conflicts };

@@ -1,0 +1,8 @@
+dist
+node_modules
+src-tauri
+package-lock.json
+*.md
+public
+assets
+.screenshots

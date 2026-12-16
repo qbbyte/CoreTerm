@@ -1,0 +1,26 @@
+version: 2
+
+# 依赖更新与安全公告：npm 生态每周一查，Cargo / Actions 每月一次，
+# 避免 PR 噪音；有安全公告时 Dependabot 会单独开 security PR。
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # 同一生态的小版本合并成一个 PR，减掉逐个点合并的成本
+      npm-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: cargo
+    directory: /src-tauri
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

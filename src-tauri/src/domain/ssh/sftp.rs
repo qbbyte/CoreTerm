@@ -381,9 +381,13 @@ pub(crate) async fn fetch_for_edit(
         .map_err(|e| format!("读取 {remote_path} 失败：{e}"))?;
 
     let dir = edit_root().join(uuid::Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&dir).map_err(|e| format!("创建临时目录失败：{e}"))?;
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| format!("创建临时目录失败：{e}"))?;
     let local = dir.join(base_name(&remote_path));
-    std::fs::write(&local, &buf).map_err(|e| format!("写入临时文件失败：{e}"))?;
+    tokio::fs::write(&local, &buf)
+        .await
+        .map_err(|e| format!("写入临时文件失败：{e}"))?;
     Ok(local.display().to_string())
 }
 
@@ -394,7 +398,9 @@ pub(crate) async fn push_from_edit(
     remote_path: String,
     local_path: String,
 ) -> AppResult<()> {
-    let bytes = std::fs::read(&local_path).map_err(|e| format!("读取 {local_path} 失败：{e}"))?;
+    let bytes = tokio::fs::read(&local_path)
+        .await
+        .map_err(|e| format!("读取 {local_path} 失败：{e}"))?;
     if bytes.len() as u64 > EDIT_MAX_BYTES {
         return Err("文件过大，请改走上传".into());
     }

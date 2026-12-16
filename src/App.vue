@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref } from "vue";
+import { defineAsyncComponent, onMounted, onBeforeUnmount, ref } from "vue";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { listen } from "@tauri-apps/api/event";
 import TitleBar from "./components/TitleBar.vue";
@@ -8,11 +8,19 @@ import TerminalPane from "./components/TerminalPane.vue";
 import ToolPanel from "./components/ToolPanel.vue";
 import StatusBar from "./components/StatusBar.vue";
 import NewSessionDialog from "./components/NewSessionDialog.vue";
-import SshConfigImportDialog from "./components/SshConfigImportDialog.vue";
-import SessionBundleDialog from "./components/SessionBundleDialog.vue";
-import SettingsDialog from "./components/SettingsDialog.vue";
-import ForwardDialog from "./components/sftp/ForwardDialog.vue";
 import AuthPromptDialog from "./components/AuthPromptDialog.vue";
+// ForwardDialog 同时被 ToolPanel 静态引入，拆不出去，保持同步引入（避免重复打进两份）
+import ForwardDialog from "./components/sftp/ForwardDialog.vue";
+
+// 低频、体积大的弹窗走异步组件：拆出主包，首次打开时才加载对应分片。
+// 新建会话（Ctrl+T）与 OTP / 2FA 弹窗要求零延迟，保持同步引入。
+const SshConfigImportDialog = defineAsyncComponent(
+  () => import("./components/SshConfigImportDialog.vue")
+);
+const SessionBundleDialog = defineAsyncComponent(
+  () => import("./components/SessionBundleDialog.vue")
+);
+const SettingsDialog = defineAsyncComponent(() => import("./components/SettingsDialog.vue"));
 import {
   store,
   loadSessions,

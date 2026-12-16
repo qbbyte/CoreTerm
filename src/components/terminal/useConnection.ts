@@ -25,7 +25,6 @@ import {
   oneLineScript,
   openBookmarkedForwards,
   refreshForwards,
-  rememberOs,
   probeOs,
   resetSftp,
   resetSysmon,

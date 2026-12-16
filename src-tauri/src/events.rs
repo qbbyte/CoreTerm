@@ -68,7 +68,10 @@ pub struct TransferProgress {
 /// 用 `Arc<dyn EventSink>` 传给领域函数，返回前就完成克隆，不关心宿主是
 /// Tauri 窗口、测试里的收集器还是将来的 CLI。
 pub trait EventSink: Send + Sync + 'static {
-    fn pty_data(&self, payload: PtyData);
+    /// 终端输出原始字节。`bytes` 是未编码的原始流：实现方负责 base64 后发给
+    /// 前端（`PtyData`），会话日志这类本地旁路直接写原始字节，不再多走一遍
+    /// base64 编解码。一次调用可能已合并了多包数据（见 `config::PTY_BATCH_*`）。
+    fn pty_data(&self, id: &str, bytes: &[u8]);
     fn pty_exit(&self, payload: PtyExit);
     fn transfer(&self, payload: TransferProgress);
     fn log_data(&self, payload: LogData);

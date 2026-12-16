@@ -360,10 +360,12 @@ Rust 侧分层的关键约束：`domain/` 里不允许出现 `tauri::`，事件�
 
 | 作业 | 平台 | 内容 |
 | --- | --- | --- |
-| 前端 | Ubuntu | `npm ci` → `vue-tsc --noEmit` → `vitest run` → `vite build` |
-| Rust | Windows | 先构建前端（`generate_context!` 编译期要求 `dist` 存在）→ `cargo clippy --all-targets -- -D warnings` → `cargo test --lib` |
+| 前端 | Ubuntu | `npm ci` → `prettier --check .` → `eslint . --max-warnings 0` → `vue-tsc --noEmit` → `vitest run` → `vite build` → `node scripts/check-bundle-size.mjs` |
+| Rust | Windows | 先构建前端（`generate_context!` 编译期要求 `dist` 存在）→ `cargo fmt --all -- --check` → `cargo clippy --all-targets -- -D warnings` → `cargo test --lib` |
 
-clippy 在 `Cargo.toml` 的 `[lints]` 里开了 pedantic 全档，CI 再加 `-D warnings`，警告直接算失败。
+clippy 在 `Cargo.toml` 的 `[lints]` 里开了 pedantic 全档，CI 再加 `-D warnings`，警告直接算失败；前端由 ESLint（JS / TypeScript / Vue 推荐集）与 Prettier 把风格与常见错误挡在门外，`npm run format` 可一键统一格式。
+
+产物体积守卫（`npm run size`）按 gzip 后 JS 总量算账，当前预算 320 KB：改 `scripts/check-bundle-size.mjs` 的默认值或临时用 `BUNDLE_BUDGET_KB=350 npm run size` 放宽。依赖更新与安全公告由 `.github/dependabot.yml` 跟进（npm 每周、Cargo 与 Actions 每月）。
 
 - **Rust 侧 80 项单测**：分段解析、目录遍历、编码探测、SOCKS5 握手、密码与私钥口令的凭据读写、`os-release` 解析与族归纳、日志尾读、本地 pty 起停、会话日志文件名与原始字节落盘、`known_hosts` 明文 / 哈希条目匹配、密钥生成与公钥解析、远端 shell 探测与公钥行白名单等纯逻辑；领域层不出现 `tauri::`，因此能脱离窗口运行。
 - **前端 126 项单测**：大小 / 速度 / 时间格式化、错误文案兜底、base64 解码与非法编码回退、终端字符集标签归一、工作区快照的脏数据校验、传输进度边界（0 字节、传完但对不齐、超量）、品牌色对比度校正、分组树（多级计数、空目录、手动顺序）、快速连接地址解析（端口 / IPv6 / ssh:// / 非法输入）、事件日志落盘的脏数据与上限。有业务价值的计算尽量留在 `utils/`，组件只做装配。

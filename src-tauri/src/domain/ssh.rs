@@ -8,7 +8,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use russh::client;
 use russh::client::Msg;
 use russh::keys::agent::client::{AgentClient, AgentStream};
@@ -20,14 +19,15 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, RwLock};
-use tokio::time::timeout;
+use tokio::time::{sleep_until, timeout, Instant};
 
 use crate::config::{
     AUTH_PROMPT_TIMEOUT, CONNECT_TIMEOUT, DEFAULT_PTY_COLS, DEFAULT_PTY_ROWS, KEEPALIVE_INTERVAL,
-    KEEPALIVE_MAX_MISSED, MAX_EXEC_BYTES, PTY_COLS_RANGE, PTY_ROWS_RANGE, TERM_TYPE,
+    KEEPALIVE_MAX_MISSED, MAX_EXEC_BYTES, PTY_BATCH_BYTES, PTY_BATCH_DELAY, PTY_COLS_RANGE,
+    PTY_ROWS_RANGE, TERM_TYPE,
 };
 use crate::error::{AppError, AppResult};
-use crate::events::{AuthPrompt, AuthPromptItem, EventSink, Notice, PtyData, PtyExit};
+use crate::events::{AuthPrompt, AuthPromptItem, EventSink, Notice, PtyExit};
 
 use super::sessionlog::{self, SessionLogState};
 use super::sysmon::Prev;
@@ -1309,6 +1309,71 @@ async fn request_agent_forward(channel: &russh::Channel<Msg>, enabled: bool) {
     }
 }
 
+/// 会话的读写循环：读端把远端输出合包后经 `EventSink::pty_data` 送出去，
+/// 写端消费 `Cmd`（键盘输入、窗口尺寸、关闭）。
+///
+/// 输出合包：一个 `Data` 包不急着发，先在内存里攒着 —— 攒到
+/// `PTY_BATCH_BYTES` 立刻发，否则等 `PTY_BATCH_DELAY` 到期再发。敲键回显
+/// 通常只有一包，最多多等 8ms；`cat` / `yes` 这类刷屏时成百上千包并成
+/// 一两次 IPC，不再一包一编码一广播。
+///
+/// 退出前会把最后半批数据送走再发 `pty_exit`，顺序不会乱。
+fn spawn_session_pump(
+    mut channel: russh::Channel<Msg>,
+    mut rx: mpsc::Receiver<Cmd>,
+    sink: Arc<dyn EventSink>,
+    id: String,
+) {
+    tokio::spawn(async move {
+        let mut pending: Vec<u8> = Vec::with_capacity(PTY_BATCH_BYTES);
+        let mut flush_at: Option<Instant> = None;
+
+        loop {
+            // flush_at 非空时才有意义；为空时给个占位值，对应分支被 precondition 关掉
+            let deadline = flush_at.unwrap_or_else(Instant::now);
+            tokio::select! {
+                msg = channel.wait() => match msg {
+                    Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
+                        pending.extend_from_slice(&data);
+                        if flush_at.is_none() {
+                            flush_at = Some(Instant::now() + PTY_BATCH_DELAY);
+                        }
+                    }
+                    Some(ChannelMsg::Eof | ChannelMsg::Close) | None => break,
+                    _ => {}
+                },
+                cmd = rx.recv() => match cmd {
+                    Some(Cmd::Data(bytes)) => {
+                        if channel.data(&bytes[..]).await.is_err() { break; }
+                    }
+                    Some(Cmd::Resize(cols, rows)) => {
+                        let _ = channel.window_change(cols, rows, 0, 0).await;
+                    }
+                    Some(Cmd::Close) | None => break,
+                },
+                () = sleep_until(deadline), if flush_at.is_some() => {}
+            }
+
+            // 攒满一批，或者计时器到点：发出去
+            if !pending.is_empty()
+                && (pending.len() >= PTY_BATCH_BYTES
+                    || flush_at.is_some_and(|t| Instant::now() >= t))
+            {
+                sink.pty_data(&id, &pending);
+                pending.clear();
+                flush_at = None;
+            }
+        }
+
+        // 退出前把最后半批送走
+        if !pending.is_empty() {
+            sink.pty_data(&id, &pending);
+        }
+        let _ = channel.close().await;
+        sink.pty_exit(PtyExit { id });
+    });
+}
+
 /// 建立连接并启动 PTY 事件循环。
 ///
 /// 只做业务：参数解包、错误映射、事件转发都在 `commands::ssh` 里完成。
@@ -1339,7 +1404,7 @@ pub(crate) async fn connect(
     // 转发通道要在同一条连接上开，句柄交给会话表托管到断开为止
     let handle = Arc::new(RwLock::new(handle));
 
-    let mut channel = {
+    let channel = {
         let h = handle.read().await;
         h.channel_open_session()
             .await
@@ -1371,7 +1436,7 @@ pub(crate) async fn connect(
     request_agent_forward(&channel, opts.forward_agent).await;
 
     let id = uuid::Uuid::new_v4().to_string();
-    let (tx, mut rx) = mpsc::channel::<Cmd>(64);
+    let (tx, rx) = mpsc::channel::<Cmd>(64);
 
     // 同一条连接上再开一个 sftp subsystem 通道；失败不阻断终端使用
     let slot = {
@@ -1395,37 +1460,7 @@ pub(crate) async fn connect(
         .as_deref()
         .and_then(|name| sessionlog::start(logs, &id, name).ok());
 
-    let sink_for_task = sink.clone();
-    let task_id = id.clone();
-
-    tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                msg = channel.wait() => match msg {
-                    Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
-                        sink_for_task.pty_data(PtyData {
-                            id: task_id.clone(),
-                            data: B64.encode(&data[..]),
-                        });
-                    }
-                    Some(ChannelMsg::Eof | ChannelMsg::Close) | None => break,
-                    _ => {}
-                },
-                cmd = rx.recv() => match cmd {
-                    Some(Cmd::Data(bytes)) => {
-                        if channel.data(&bytes[..]).await.is_err() { break; }
-                    }
-                    Some(Cmd::Resize(cols, rows)) => {
-                        let _ = channel.window_change(cols, rows, 0, 0).await;
-                    }
-                    Some(Cmd::Close) | None => break,
-                },
-            }
-        }
-
-        let _ = channel.close().await;
-        sink_for_task.pty_exit(PtyExit { id: task_id });
-    });
+    spawn_session_pump(channel, rx, sink, id.clone());
 
     state
         .sessions
