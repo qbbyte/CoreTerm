@@ -7,10 +7,16 @@
  * 两边都只依赖这里，避免 store 之间循环 import。
  */
 
-import { sftpDownload, sftpUpload, transferCancel, transferPause } from "../api/sftp";
-import type { TransferDirection, TransferProgressEvent, TransferTask } from "../types";
+import {
+  sftpDownload,
+  sftpUpload,
+  transferCancel,
+  transferPause,
+  transferSetTaskLimit,
+} from "../api/sftp";
+import type { FailedFile, TransferDirection, TransferProgressEvent, TransferTask } from "../types";
 import { errText } from "../utils/error";
-import { canRetryTask, pairTransferSources } from "../utils/transfer";
+import { canRetryTask, moveBefore, pairTransferSources } from "../utils/transfer";
 import { pushLog } from "./eventlog";
 import { writeTransfers } from "./persist";
 import { store } from "./state";
@@ -91,6 +97,7 @@ export function recordStartedTransfers(
         doneFiles: 0,
         speed: 0,
         status: "running",
+        limit: 0,
         source,
         sessionId: sessionKey,
         sessionName,
@@ -120,6 +127,8 @@ export function applyTransferProgress(p: TransferProgressEvent, speed: number): 
     speed: p.status === "running" ? speed : 0,
     status: p.status,
     error: p.error ?? undefined,
+    limit: prev?.limit ?? 0,
+    failedFiles: p.failedFiles?.length ? p.failedFiles : undefined,
     source: prev?.source ?? "",
     sessionId: prev?.sessionId ?? "",
     sessionName: prev?.sessionName ?? "",
@@ -247,8 +256,13 @@ export async function retryTransfer(tid: string): Promise<boolean> {
     merged.sessionId = old.sessionId;
     merged.sessionName = old.sessionName;
     merged.createdAt = old.createdAt || Date.now();
+    merged.limit = old.limit ?? 0;
+    merged.failedFiles = early?.failedFiles;
     store.transfers.unshift(merged);
     persistTransfersNow();
+    if (merged.limit) {
+      void transferSetTaskLimit(next, merged.limit).catch(() => {});
+    }
     return true;
   } catch (e) {
     const msg = errText(e, "无法发起重试");
@@ -256,6 +270,58 @@ export async function retryTransfer(tid: string): Promise<boolean> {
     return false;
   } finally {
     retryingIds.delete(tid);
+  }
+}
+
+/** 调整某个任务自己的限速（0 = 跟随全局）；只对运行中 / 暂停中的任务生效 */
+export async function setTaskLimit(tid: string, bytesPerSec: number): Promise<void> {
+  const t = store.transfers.find((x) => x.id === tid);
+  if (!t || (t.status !== "running" && t.status !== "paused")) return;
+  t.limit = bytesPerSec;
+  persistTransfersNow();
+  try {
+    await transferSetTaskLimit(tid, bytesPerSec);
+  } catch (e) {
+    pushLog("warn", "传输", `设置任务限速失败：${errText(e, "任务可能已结束")}`);
+  }
+}
+
+/** 拖动排序：把 fromId 移到 toId 前面，顺序立即落盘 */
+export function moveTransfer(fromId: string, toId: string): void {
+  if (fromId === toId) return;
+  const next = moveBefore(store.transfers, fromId, toId);
+  if (next === store.transfers) return;
+  store.transfers = next;
+  persistTransfersNow();
+}
+
+/**
+ * 单独重试目录任务里失败的一个文件：按原会话重新发起一条单文件任务。
+ * 原会话当前离线或缺少来源信息时返回 false。
+ */
+export async function retryFailedFile(tid: string, file: FailedFile): Promise<boolean> {
+  const task = store.transfers.find((x) => x.id === tid);
+  if (!task) return false;
+  const reason = transferBlockedReason(tid);
+  if (reason) {
+    pushLog("warn", "传输", `无法重试 ${file.name}：${reason}`);
+    return false;
+  }
+  const backendId = sessionBackendId(task.sessionId ?? "");
+  try {
+    const tids =
+      task.dir === "up"
+        ? await sftpUpload(backendId, [file.source], file.targetDir, true)
+        : await sftpDownload(backendId, [file.source], file.targetDir, true);
+    if (!task.sessionId) return false;
+    recordStartedTransfers(task.sessionId, task.dir, [file.source], file.targetDir, tids);
+    const started = store.transfers.find((x) => x.id === tids[0]);
+    if (started && task.sessionName) started.sessionName = task.sessionName;
+    persistTransfersNow();
+    return tids.length > 0;
+  } catch (e) {
+    pushLog("error", "传输", `重试 ${file.name} 失败：${errText(e, "无法发起重试")}`);
+    return false;
   }
 }
 

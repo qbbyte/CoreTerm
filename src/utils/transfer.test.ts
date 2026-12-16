@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { TransferTask } from "../types";
-import { canRetryTask, labelOf, pairTransferSources, pctOf } from "./transfer";
+import { canRetryTask, labelOf, moveBefore, pairTransferSources, pctOf } from "./transfer";
 
 function task(patch: Partial<TransferTask>): TransferTask {
   return {
@@ -66,6 +66,21 @@ describe("canRetryTask", () => {
     expect(canRetryTask("done", true)).toBe(false);
     expect(canRetryTask("failed", false)).toBe(false);
     expect(canRetryTask("interrupted", false)).toBe(false);
+  });
+});
+
+describe("moveBefore", () => {
+  const list = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  it("向后移动时插到目标前面", () => {
+    expect(moveBefore(list, "a", "c").map((x) => x.id)).toEqual(["b", "a", "c"]);
+  });
+  it("向前移动时插到目标前面", () => {
+    expect(moveBefore(list, "c", "a").map((x) => x.id)).toEqual(["c", "a", "b"]);
+  });
+  it("相同或缺失的 id 原样返回", () => {
+    expect(moveBefore(list, "a", "a")).toBe(list);
+    expect(moveBefore(list, "x", "a")).toBe(list);
+    expect(moveBefore(list, "a", "x")).toBe(list);
   });
 });
 

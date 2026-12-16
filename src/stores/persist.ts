@@ -108,6 +108,23 @@ export function readTransfers(): TransferTask[] {
       }
       const num = (v: unknown, fallback: number) =>
         typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : fallback;
+      const failedFiles = Array.isArray(t.failedFiles)
+        ? t.failedFiles
+            .filter(
+              (f) =>
+                !!f &&
+                typeof f.name === "string" &&
+                typeof f.error === "string" &&
+                typeof f.source === "string" &&
+                typeof f.targetDir === "string"
+            )
+            .map((f) => ({
+              name: f.name,
+              error: f.error,
+              source: f.source,
+              targetDir: f.targetDir,
+            }))
+        : [];
       out.push({
         id: t.id,
         name: t.name,
@@ -120,6 +137,8 @@ export function readTransfers(): TransferTask[] {
         speed: 0,
         status: status === "running" || status === "paused" ? "interrupted" : status,
         error: typeof t.error === "string" ? t.error : undefined,
+        limit: num(t.limit, 0),
+        failedFiles: failedFiles.length ? failedFiles : undefined,
         sessionId: typeof t.sessionId === "string" ? t.sessionId : "",
         sessionName: typeof t.sessionName === "string" ? t.sessionName : "",
         source: typeof t.source === "string" ? t.source : "",

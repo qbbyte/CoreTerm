@@ -43,6 +43,19 @@ pub struct PtyExit {
     pub id: String,
 }
 
+/// 目录传输中单个失败的文件，前端可据此展示清单并单独重试。
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FailedFile {
+    /// 相对路径（目录内）或文件名，用于界面展示
+    pub name: String,
+    pub error: String,
+    /// 原始来源路径：上传为本地文件，下载为远端文件
+    pub source: String,
+    /// 重试该文件时要传到的目标目录
+    pub target_dir: String,
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TransferProgress {
@@ -61,6 +74,8 @@ pub struct TransferProgress {
     pub status: String,
     /// 失败时的原因；成功为 null
     pub error: Option<String>,
+    /// 目录任务中失败的文件明细；单文件任务或全部成功时为空
+    pub failed_files: Vec<FailedFile>,
 }
 
 /// 领域层向外发事件的端口。

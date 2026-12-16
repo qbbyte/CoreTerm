@@ -37,6 +37,17 @@ export function canRetryTask(status: string, hasInfo: boolean): boolean {
   return hasInfo && (status === "failed" || status === "cancelled" || status === "interrupted");
 }
 
+/** 把 fromId 移到 toId 前面；任一项不存在或相同则原样返回。 */
+export function moveBefore<T extends { id: string }>(list: T[], fromId: string, toId: string): T[] {
+  const from = list.findIndex((x) => x.id === fromId);
+  const to = list.findIndex((x) => x.id === toId);
+  if (from < 0 || to < 0 || from === to) return list;
+  const next = [...list];
+  const [item] = next.splice(from, 1);
+  next.splice(from < to ? to - 1 : to, 0, item);
+  return next;
+}
+
 /**
  * 后端按来源顺序返回任务 id，这里按同一下标配对；
  * 数量对不上（或来源为空）的项直接跳过，宁可少一条可重试也不张冠李戴。

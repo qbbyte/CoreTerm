@@ -28,6 +28,9 @@ pub(super) struct TransferControl {
     slots: Arc<Semaphore>,
     /// 当前任务占着的槽位；暂停时主动释放，恢复后再抢回来
     slot: tokio::sync::Mutex<Option<OwnedSemaphorePermit>>,
+    /// 该任务独立限速（字节/秒），0 表示跟随全局限速
+    task_limit: AtomicU64,
+    task_next_free: Mutex<Option<Instant>>,
 }
 
 impl TransferControl {
@@ -39,6 +42,8 @@ impl TransferControl {
             skip_completed,
             slots,
             slot: tokio::sync::Mutex::new(None),
+            task_limit: AtomicU64::new(0),
+            task_next_free: Mutex::new(None),
         }
     }
 
@@ -89,6 +94,20 @@ pub(crate) fn set_limit(bytes_per_sec: u64) {
     if let Ok(mut next) = limiter().next_free.lock() {
         *next = None;
     }
+}
+
+/// 单独限制某个任务的速率（字节/秒）；0 表示取消任务限速、重新跟随全局。
+pub(crate) fn set_task_limit(tid: &str, bytes_per_sec: u64) -> AppResult<()> {
+    if let Ok(m) = transfers().lock() {
+        if let Some(t) = m.get(tid) {
+            t.task_limit.store(bytes_per_sec, Ordering::Relaxed);
+            if let Ok(mut next) = t.task_next_free.lock() {
+                *next = None;
+            }
+            return Ok(());
+        }
+    }
+    Err("任务不存在".into())
 }
 
 /// 传输循环的检查点：处理取消；暂停时上报一次 `paused` 并阻塞等待恢复；
@@ -142,16 +161,19 @@ pub(super) async fn throttle(
     prog: &mut TransferProgress,
     bytes: usize,
 ) -> AppResult<()> {
-    let rate = limiter().bytes_per_sec.load(Ordering::Relaxed);
-    if rate == 0 || bytes == 0 {
+    let global_rate = limiter().bytes_per_sec.load(Ordering::Relaxed);
+    let task_rate = ctrl.task_limit.load(Ordering::Relaxed);
+    if bytes == 0 || (global_rate == 0 && task_rate == 0) {
         return Ok(());
     }
-    let deadline = {
-        let mut next = limiter()
-            .next_free
+    let now = Instant::now();
+    let reserve = |rate: u64, slot: &Mutex<Option<Instant>>| -> Option<Instant> {
+        if rate == 0 {
+            return None;
+        }
+        let mut next = slot
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let now = Instant::now();
         let start = match *next {
             Some(t) if t > now => t,
             _ => now,
@@ -162,17 +184,33 @@ pub(super) async fn throttle(
                     .unwrap_or(u64::MAX),
             );
         *next = Some(finish);
-        finish
+        Some(finish)
+    };
+    let global_deadline = reserve(global_rate, &limiter().next_free);
+    let task_deadline = reserve(task_rate, &ctrl.task_next_free);
+    let Some(deadline) = global_deadline.max(task_deadline) else {
+        return Ok(());
     };
     loop {
         if let Err(e) = checkpoint(sink, ctrl, prog).await {
-            // 已取消的任务不保留它预约的时间片，避免别的传输替它白等
-            let mut next = limiter()
-                .next_free
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if *next == Some(deadline) {
-                *next = None;
+            // 已取消的任务不保留预约的时间片，避免别的传输替它白等
+            if global_deadline == Some(deadline) {
+                let mut next = limiter()
+                    .next_free
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if *next == Some(deadline) {
+                    *next = None;
+                }
+            }
+            if task_deadline == Some(deadline) {
+                let mut next = ctrl
+                    .task_next_free
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if *next == Some(deadline) {
+                    *next = None;
+                }
             }
             return Err(e);
         }

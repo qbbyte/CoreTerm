@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from "vue";
-import { ArrowUp, ArrowDown, X, Inbox, Pause, Play, RotateCw } from "lucide-vue-next";
+import { ArrowUp, ArrowDown, GripVertical, X, Inbox, Pause, Play, RotateCw } from "lucide-vue-next";
+import type { FailedFile } from "../types";
 import {
   store,
   fmtSize,
@@ -12,6 +13,9 @@ import {
   resumePausedTransfer,
   resumeAllTransfers,
   retryTransfer,
+  retryFailedFile,
+  setTaskLimit,
+  moveTransfer,
   transferBlockedReason,
 } from "../store";
 import { labelOf, pctOf } from "../utils/transfer";
@@ -20,6 +24,54 @@ import { labelOf, pctOf } from "../utils/transfer";
 defineProps<{ embedded?: boolean }>();
 
 const filter = ref<"all" | "running" | "done">("all");
+
+/** 任务独立限速选项；0 表示跟随设置里的全局限速 */
+const TASK_LIMIT_CHOICES = [
+  { value: 0, label: "跟随" },
+  { value: 512 * 1024, label: "512K" },
+  { value: 1024 * 1024, label: "1M" },
+  { value: 2 * 1024 * 1024, label: "2M" },
+  { value: 5 * 1024 * 1024, label: "5M" },
+];
+
+function limitChoices(current: number) {
+  if (!current || TASK_LIMIT_CHOICES.some((c) => c.value === current)) return TASK_LIMIT_CHOICES;
+  return [...TASK_LIMIT_CHOICES, { value: current, label: `${Math.round(current / 1024)}K` }];
+}
+
+const dragId = ref<string | null>(null);
+const dragOverId = ref<string | null>(null);
+
+function onDragStart(e: DragEvent, id: string) {
+  dragId.value = id;
+  e.dataTransfer?.setData("text/plain", id);
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+}
+
+function onDragOver(id: string) {
+  if (dragId.value && dragId.value !== id) dragOverId.value = id;
+}
+
+function onDrop(targetId: string) {
+  const from = dragId.value;
+  dragId.value = null;
+  dragOverId.value = null;
+  if (from) moveTransfer(from, targetId);
+}
+
+function onDragEnd() {
+  dragId.value = null;
+  dragOverId.value = null;
+}
+
+function onLimitChange(id: string, e: Event) {
+  const value = Number((e.target as HTMLSelectElement).value);
+  void setTaskLimit(id, Number.isFinite(value) && value > 0 ? value : 0);
+}
+
+function retryFile(taskId: string, file: FailedFile) {
+  void retryFailedFile(taskId, file);
+}
 
 const list = computed(() => {
   if (filter.value === "all") return store.transfers;
@@ -93,93 +145,145 @@ function retryTitle(id: string): string {
 
     <div class="scroll-y rows">
       <template v-if="list.length">
-        <div v-for="t in list" :key="t.id" class="task">
-          <span class="dir" :class="t.dir === 'up' ? 'dir-up' : 'dir-down'">
-            <component :is="t.dir === 'up' ? ArrowUp : ArrowDown" :size="12" :stroke-width="1.5" />
-          </span>
-          <span class="tname">
-            <span class="tname-t ellipsis">{{ t.name }}</span>
-            <!-- 整目录才显示文件计数，单文件多一个「1/1」反而碍眼 -->
-            <span v-if="t.files > 1" class="tcount tabular">
-              {{ Math.min(t.doneFiles, t.files) }}/{{ t.files }}
-            </span>
-          </span>
-          <span
-            class="tpath ellipsis tabular"
-            :title="t.sessionName ? `${t.sessionName} · ${t.target}` : t.target"
-            >{{ t.target }}</span
+        <template v-for="t in list" :key="t.id">
+          <div
+            class="task"
+            :class="{
+              'drag-over': dragOverId === t.id && dragId !== t.id,
+              dragging: dragId === t.id,
+            }"
+            @dragover.prevent="onDragOver(t.id)"
+            @drop.prevent="onDrop(t.id)"
           >
-          <span class="tstate">
-            <span v-if="t.status === 'done'" class="tag tag-success">完成</span>
-            <span v-else-if="t.status === 'failed'" class="tag tag-danger" :title="t.error"
-              >失败</span
-            >
-            <span v-else-if="t.status === 'cancelled'" class="tag tag-muted">已取消</span>
             <span
-              v-else-if="t.status === 'interrupted'"
-              class="tag tag-warn"
-              :title="t.error || '上次退出时未完成，连接原会话后可继续'"
-              >已中断</span
+              class="grip"
+              draggable="true"
+              title="拖动排序"
+              @dragstart="onDragStart($event, t.id)"
+              @dragend="onDragEnd"
             >
-            <span v-else class="tsize tabular"
-              >{{ fmtSize(t.transferred) }} / {{ fmtSize(t.size) }}</span
-            >
-          </span>
-          <span class="tspeed tabular">
-            {{ t.status === "running" ? fmtSpeed(t.speed) : labelOf(t.status) }}
-          </span>
-          <span class="tact">
-            <button
-              v-if="t.status === 'running'"
-              class="mini"
-              title="暂停"
-              @click="pauseTransfer(t.id)"
-            >
-              <Pause :size="11" :stroke-width="1.5" />
-            </button>
-            <button
-              v-else-if="t.status === 'paused'"
-              class="mini"
-              title="继续"
-              @click="resumePausedTransfer(t.id)"
-            >
-              <Play :size="11" :stroke-width="1.5" />
-            </button>
-            <button
-              v-if="t.status === 'running' || t.status === 'paused'"
-              class="mini"
-              title="取消"
-              @click="cancelTransfer(t.id)"
-            >
-              <X :size="11" :stroke-width="1.5" />
-            </button>
-            <button
-              v-else-if="canRetryTransfer(t.id)"
-              class="mini mini-retry"
-              :title="retryTitle(t.id)"
-              :disabled="!!transferBlockedReason(t.id)"
-              @click="retryTransfer(t.id)"
-            >
+              <GripVertical :size="11" :stroke-width="1.5" />
+            </span>
+            <span class="dir" :class="t.dir === 'up' ? 'dir-up' : 'dir-down'">
               <component
-                :is="t.status === 'interrupted' ? Play : RotateCw"
-                :size="11"
+                :is="t.dir === 'up' ? ArrowUp : ArrowDown"
+                :size="12"
                 :stroke-width="1.5"
               />
-            </button>
-          </span>
-          <span class="bar">
+            </span>
+            <span class="tname">
+              <span class="tname-t ellipsis">{{ t.name }}</span>
+              <!-- 整目录才显示文件计数，单文件多一个「1/1」反而碍眼 -->
+              <span v-if="t.files > 1" class="tcount tabular">
+                {{ Math.min(t.doneFiles, t.files) }}/{{ t.files }}
+              </span>
+            </span>
             <span
-              class="bar-in"
-              :class="{
-                'bar-done': t.status === 'done',
-                'bar-fail': t.status === 'failed' || t.status === 'interrupted',
-                'bar-cancelled': t.status === 'cancelled',
-                'bar-paused': t.status === 'paused',
-              }"
-              :style="{ width: pctOf(t) + '%' }"
-            ></span>
-          </span>
-        </div>
+              class="tpath ellipsis tabular"
+              :title="t.sessionName ? `${t.sessionName} · ${t.target}` : t.target"
+              >{{ t.target }}</span
+            >
+            <span class="tstate">
+              <span v-if="t.status === 'done'" class="tag tag-success">完成</span>
+              <span v-else-if="t.status === 'failed'" class="tag tag-danger" :title="t.error"
+                >失败</span
+              >
+              <span v-else-if="t.status === 'cancelled'" class="tag tag-muted">已取消</span>
+              <span
+                v-else-if="t.status === 'interrupted'"
+                class="tag tag-warn"
+                :title="t.error || '上次退出时未完成，连接原会话后可继续'"
+                >已中断</span
+              >
+              <span v-else class="tsize tabular"
+                >{{ fmtSize(t.transferred) }} / {{ fmtSize(t.size) }}</span
+              >
+            </span>
+            <span class="tspeed tabular">
+              {{ t.status === "running" ? fmtSpeed(t.speed) : labelOf(t.status) }}
+            </span>
+            <span class="tact">
+              <select
+                v-if="t.status === 'running' || t.status === 'paused'"
+                class="tlimit"
+                :value="t.limit || 0"
+                title="单任务限速（跟随 = 使用全局设置）"
+                @click.stop
+                @change="onLimitChange(t.id, $event)"
+              >
+                <option v-for="c in limitChoices(t.limit || 0)" :key="c.value" :value="c.value">
+                  {{ c.label }}
+                </option>
+              </select>
+              <span v-else class="tlimit tlimit-idle"></span>
+              <button
+                v-if="t.status === 'running'"
+                class="mini"
+                title="暂停"
+                @click="pauseTransfer(t.id)"
+              >
+                <Pause :size="11" :stroke-width="1.5" />
+              </button>
+              <button
+                v-else-if="t.status === 'paused'"
+                class="mini"
+                title="继续"
+                @click="resumePausedTransfer(t.id)"
+              >
+                <Play :size="11" :stroke-width="1.5" />
+              </button>
+              <button
+                v-if="t.status === 'running' || t.status === 'paused'"
+                class="mini"
+                title="取消"
+                @click="cancelTransfer(t.id)"
+              >
+                <X :size="11" :stroke-width="1.5" />
+              </button>
+              <button
+                v-else-if="canRetryTransfer(t.id)"
+                class="mini mini-retry"
+                :title="retryTitle(t.id)"
+                :disabled="!!transferBlockedReason(t.id)"
+                @click="retryTransfer(t.id)"
+              >
+                <component
+                  :is="t.status === 'interrupted' ? Play : RotateCw"
+                  :size="11"
+                  :stroke-width="1.5"
+                />
+              </button>
+            </span>
+            <span class="bar">
+              <span
+                class="bar-in"
+                :class="{
+                  'bar-done': t.status === 'done',
+                  'bar-fail': t.status === 'failed' || t.status === 'interrupted',
+                  'bar-cancelled': t.status === 'cancelled',
+                  'bar-paused': t.status === 'paused',
+                }"
+                :style="{ width: pctOf(t) + '%' }"
+              ></span>
+            </span>
+          </div>
+          <div v-if="t.failedFiles?.length" class="failed-list">
+            <div v-for="f in t.failedFiles" :key="f.source" class="failed-item">
+              <span class="failed-name ellipsis" :title="`${f.source} → ${f.targetDir}`">
+                {{ f.name }}
+              </span>
+              <span class="failed-err ellipsis" :title="f.error">{{ f.error }}</span>
+              <button
+                class="mini mini-retry"
+                :title="transferBlockedReason(t.id) || '重试此文件（已完成的部分会跳过）'"
+                :disabled="!!transferBlockedReason(t.id)"
+                @click="retryFile(t.id, f)"
+              >
+                <RotateCw :size="11" :stroke-width="1.5" />
+              </button>
+            </div>
+          </div>
+        </template>
       </template>
 
       <div v-else class="empty">
@@ -249,7 +353,7 @@ function retryTitle(id: string): string {
 .task {
   position: relative;
   display: grid;
-  grid-template-columns: 16px minmax(120px, 1.1fr) minmax(100px, 1fr) auto 88px 44px;
+  grid-template-columns: 12px 16px minmax(110px, 1.1fr) minmax(80px, 1fr) auto 78px auto;
   align-items: center;
   gap: var(--s-2);
   height: 44px;
@@ -258,6 +362,25 @@ function retryTitle(id: string): string {
 }
 .task:hover {
   background: var(--c-bg-hover);
+}
+.task.dragging {
+  opacity: 0.45;
+}
+.task.drag-over {
+  box-shadow: inset 0 2px 0 var(--c-accent);
+}
+.grip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--c-text-disabled);
+  cursor: grab;
+}
+.grip:active {
+  cursor: grabbing;
+}
+.task:hover .grip {
+  color: var(--c-text-tertiary);
 }
 .dir {
   display: flex;
@@ -309,8 +432,45 @@ function retryTitle(id: string): string {
 }
 .tact {
   display: flex;
+  align-items: center;
   gap: 2px;
   justify-content: flex-end;
+}
+.tlimit {
+  width: 54px;
+  height: 20px;
+  padding: 0 2px;
+  border: 1px solid var(--c-border-subtle);
+  border-radius: var(--r-xs);
+  background: var(--c-bg-sunken);
+  color: var(--c-text-secondary);
+  font-size: 10px;
+}
+.tlimit-idle {
+  display: inline-block;
+  border-color: transparent;
+  background: transparent;
+}
+.failed-list {
+  padding: 4px var(--pad-row-x) 6px 44px;
+  border-bottom: 1px solid var(--c-border-subtle);
+  background: var(--c-bg-sunken);
+}
+.failed-item {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  height: 24px;
+  font-size: var(--fs-11);
+}
+.failed-name {
+  flex: 0 1 40%;
+  color: var(--c-text-secondary);
+}
+.failed-err {
+  flex: 1 1 auto;
+  color: var(--c-danger);
 }
 .mini {
   width: 18px;

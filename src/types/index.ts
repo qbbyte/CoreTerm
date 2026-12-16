@@ -304,6 +304,10 @@ export interface TransferTask {
   speed: number;
   status: TransferStatus;
   error?: string;
+  /** 任务独立限速（字节/秒），0 或未设置表示跟随全局限速 */
+  limit?: number;
+  /** 目录任务中失败的文件明细，可逐个重试 */
+  failedFiles?: FailedFile[];
   /** 发起该任务的稳定会话配置 id（标签 id），重启后据此找回会话连接 */
   sessionId?: string;
   /** 会话显示名，仅用于界面提示 */
@@ -312,6 +316,14 @@ export interface TransferTask {
   source?: string;
   /** 创建时间戳（毫秒） */
   createdAt?: number;
+}
+
+/** 目录任务中单个失败文件的可重试信息。 */
+export interface FailedFile {
+  name: string;
+  error: string;
+  source: string;
+  targetDir: string;
 }
 
 /** `sftp:progress` 事件的 payload。 */
@@ -326,6 +338,7 @@ export interface TransferProgressEvent {
   doneFiles: number;
   status: TransferStatus;
   error: string | null;
+  failedFiles?: FailedFile[];
 }
 
 export interface CredentialResult {

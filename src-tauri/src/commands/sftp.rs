@@ -171,3 +171,9 @@ pub fn transfer_pause(tid: String, paused: bool) -> AppResult<()> {
 pub fn transfer_set_limit(bytes_per_sec: u64) {
     sftp::set_limit(bytes_per_sec);
 }
+
+/// 设置单个任务的独立限速（字节/秒，0 = 跟随全局）。
+#[tauri::command]
+pub fn transfer_set_task_limit(tid: String, bytes_per_sec: u64) -> AppResult<()> {
+    sftp::set_task_limit(&tid, bytes_per_sec)
+}

@@ -61,6 +61,10 @@ export const transferPause = (tid: string, paused: boolean) =>
 export const transferSetLimit = (bytesPerSec: number) =>
   invoke<void>("transfer_set_limit", { bytesPerSec });
 
+/** 设置单个任务的独立限速（字节/秒，0 = 跟随全局） */
+export const transferSetTaskLimit = (tid: string, bytesPerSec: number) =>
+  invoke<void>("transfer_set_task_limit", { tid, bytesPerSec });
+
 /** 用本机编辑器打开远端文件：先落到临时目录，返回本地绝对路径。 */
 export const sftpFetchForEdit = (id: string, path: string) =>
   invoke<string>("sftp_fetch_for_edit", { id, path });

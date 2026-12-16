@@ -88,6 +88,10 @@ describe("readTransfers", () => {
           doneFiles: 0,
           speed: 0,
           status: "cancelled",
+          limit: 1048576,
+          failedFiles: [
+            { name: "sub/a.txt", error: "拒绝访问", source: "/tmp/a.txt", targetDir: "/srv" },
+          ],
         },
         {
           id: "b",
@@ -124,5 +128,9 @@ describe("readTransfers", () => {
     ]);
     // 速度不落盘，读回来一律是 0
     expect(list.every((t) => t.speed === 0)).toBe(true);
+    expect(list[0].limit).toBe(1048576);
+    expect(list[0].failedFiles).toEqual([
+      { name: "sub/a.txt", error: "拒绝访问", source: "/tmp/a.txt", targetDir: "/srv" },
+    ]);
   });
 });

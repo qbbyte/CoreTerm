@@ -19,11 +19,11 @@ use super::ClientHandler;
 use super::SshState;
 use crate::config::{PREVIEW_CHUNK_BYTES, PREVIEW_SNIFF_BYTES, TRANSFER_CHUNK, TRANSFER_TICK};
 use crate::error::{AppError, AppResult};
-use crate::events::{EventSink, TransferProgress};
+use crate::events::{EventSink, FailedFile, TransferProgress};
 
 mod transfer_control;
 
-pub(crate) use transfer_control::{cancel, set_limit, set_paused};
+pub(crate) use transfer_control::{cancel, set_limit, set_paused, set_task_limit};
 use transfer_control::{checkpoint, finish, register, throttle, TransferControl, CANCELED_ERR};
 
 /// 每个会话的 SFTP 通道状态，连接时即确定
@@ -574,6 +574,9 @@ struct TreeItem {
     src: String,
     /// 文件大小；断点续传时用来判断残留的临时文件还能不能接
     size: u64,
+    /// unix 权限位与修改时间（unix 秒），用于传输后还原属性
+    mode: Option<u32>,
+    mtime: Option<u32>,
 }
 
 #[derive(Default)]
@@ -617,12 +620,16 @@ fn walk_local(root: &Path) -> AppResult<Tree> {
                 tree.dirs.push(child.clone());
                 stack.push((ent.path(), child));
             } else if ft.is_file() {
-                let size = ent.metadata().map_or(0, |m| m.len());
+                let meta = ent.metadata().ok();
+                let size = meta.as_ref().map_or(0, std::fs::Metadata::len);
+                let (mode, mtime) = meta.as_ref().map_or((None, None), local_attrs);
                 tree.total += size;
                 tree.files.push(TreeItem {
                     rel: child,
                     src: ent.path().display().to_string(),
                     size,
+                    mode,
+                    mtime,
                 });
                 if tree.files.len() > MAX_TREE_FILES {
                     return Err(tree_limit());
@@ -666,6 +673,8 @@ async fn walk_remote(sftp: &SftpSession, root: &str) -> AppResult<Tree> {
                     rel: child,
                     src: child_abs,
                     size,
+                    mode: meta.permissions.map(|m| m & 0o7777),
+                    mtime: meta.mtime,
                 });
                 if tree.files.len() > MAX_TREE_FILES {
                     return Err(tree_limit());
@@ -675,6 +684,63 @@ async fn walk_remote(sftp: &SftpSession, root: &str) -> AppResult<Tree> {
     }
 
     Ok(tree)
+}
+
+/// 读本地文件的权限位与修改时间（unix 秒），失败时对应项为 None。
+fn local_attrs(meta: &std::fs::Metadata) -> (Option<u32>, Option<u32>) {
+    #[cfg(unix)]
+    let mode = {
+        use std::os::unix::fs::PermissionsExt;
+        Some(meta.permissions().mode() & 0o7777)
+    };
+    #[cfg(not(unix))]
+    let mode = None;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| u32::try_from(d.as_secs()).unwrap_or(u32::MAX));
+    (mode, mtime)
+}
+
+/// 传输完成后把来源文件的权限 / mtime 尽量写回目标；服务端拒绝不影响传输结果。
+async fn apply_remote_attrs(
+    sftp: &SftpSession,
+    target: &str,
+    mode: Option<u32>,
+    mtime: Option<u32>,
+) {
+    if mode.is_none() && mtime.is_none() {
+        return;
+    }
+    let want = russh_sftp::protocol::FileAttributes {
+        size: None,
+        uid: None,
+        user: None,
+        gid: None,
+        group: None,
+        permissions: mode,
+        atime: None,
+        mtime,
+    };
+    let _ = sftp.set_metadata(target, want).await;
+}
+
+/// 下载完成后还原本地文件的权限 / mtime；失败忽略，不把成功传输判成失败。
+fn apply_local_attrs(target: &Path, mode: Option<u32>, mtime: Option<u32>) {
+    if let Some(ts) = mtime {
+        if let Ok(file) = std::fs::OpenOptions::new().write(true).open(target) {
+            let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(u64::from(ts));
+            let _ = file.set_times(std::fs::FileTimes::new().set_modified(time));
+        }
+    }
+    #[cfg(unix)]
+    if let Some(m) = mode {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(target, std::fs::Permissions::from_mode(m));
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
 }
 
 /// 建远端目录，已存在直接跳过 —— 整目录重传时不该因为根目录还在就失败。
@@ -848,6 +914,7 @@ fn emit_fail(
         done_files: 0,
         status: "failed".into(),
         error: Some(error.to_string()),
+        failed_files: Vec::new(),
     });
 }
 
@@ -870,6 +937,7 @@ fn progress_of(
         done_files: 0,
         status: "running".into(),
         error: None,
+        failed_files: Vec::new(),
     }
 }
 
@@ -994,6 +1062,8 @@ async fn upload_one(
             .await
             .map_err(|e| format!("关闭远端文件失败：{e}"))?;
         commit_remote(sftp, &part, &remote).await?;
+        let (mode, mtime) = std::fs::metadata(path).map_or((None, None), |m| local_attrs(&m));
+        apply_remote_attrs(sftp, &remote, mode, mtime).await;
         Ok(())
     }
     .await;
@@ -1001,6 +1071,7 @@ async fn upload_one(
     report(sink, prog, &result);
 }
 
+#[allow(clippy::too_many_lines)]
 async fn upload_tree(
     sink: &Arc<dyn EventSink>,
     sftp: &SftpSession,
@@ -1054,62 +1125,89 @@ async fn upload_tree(
                 sink.transfer(prog.clone());
                 continue;
             }
-            let offset = remote_resume_offset(sftp, &part, f.size).await;
-            if offset > 0 {
-                done += offset;
-                prog.transferred = done;
-                sink.transfer(prog.clone());
-            }
-
-            let mut src = tokio::fs::File::open(&f.src)
-                .await
-                .map_err(|e| format!("打开 {} 失败：{e}", f.rel))?;
-            if offset > 0 {
-                src.seek(SeekFrom::Start(offset))
-                    .await
-                    .map_err(|e| format!("定位 {} 失败：{e}", f.rel))?;
-            }
-            let mut dst = if offset > 0 {
-                sftp.open_with_flags(part.as_str(), OpenFlags::WRITE | OpenFlags::CREATE)
-                    .await
-                    .map_err(|e| format!("打开远端临时 {} 失败：{e}", f.rel))?
-            } else {
-                sftp.create(part.as_str())
-                    .await
-                    .map_err(|e| format!("创建远端 {} 失败：{e}", f.rel))?
-            };
-            if offset > 0 {
-                dst.seek(SeekFrom::Start(offset))
-                    .await
-                    .map_err(|e| format!("定位远端临时 {} 失败：{e}", f.rel))?;
-            }
-
-            loop {
-                checkpoint(sink, ctrl, &mut prog).await?;
-                let n = src
-                    .read(&mut buf)
-                    .await
-                    .map_err(|e| format!("读取 {} 失败：{e}", f.rel))?;
-                if n == 0 {
-                    break;
-                }
-                throttle(sink, ctrl, &mut prog, n).await?;
-                dst.write_all(&buf[..n])
-                    .await
-                    .map_err(|e| format!("写入远端 {} 失败：{e}", f.rel))?;
-                done += n as u64;
-                if last.elapsed() >= TRANSFER_TICK {
-                    last = Instant::now();
+            let one: AppResult<()> = async {
+                let offset = remote_resume_offset(sftp, &part, f.size).await;
+                if offset > 0 {
+                    done += offset;
                     prog.transferred = done;
-                    prog.done_files = file_count(i);
                     sink.transfer(prog.clone());
                 }
+
+                let mut src = tokio::fs::File::open(&f.src)
+                    .await
+                    .map_err(|e| format!("打开 {} 失败：{e}", f.rel))?;
+                if offset > 0 {
+                    src.seek(SeekFrom::Start(offset))
+                        .await
+                        .map_err(|e| format!("定位 {} 失败：{e}", f.rel))?;
+                }
+                let mut dst = if offset > 0 {
+                    sftp.open_with_flags(part.as_str(), OpenFlags::WRITE | OpenFlags::CREATE)
+                        .await
+                        .map_err(|e| format!("打开远端临时 {} 失败：{e}", f.rel))?
+                } else {
+                    sftp.create(part.as_str())
+                        .await
+                        .map_err(|e| format!("创建远端 {} 失败：{e}", f.rel))?
+                };
+                if offset > 0 {
+                    dst.seek(SeekFrom::Start(offset))
+                        .await
+                        .map_err(|e| format!("定位远端临时 {} 失败：{e}", f.rel))?;
+                }
+
+                loop {
+                    checkpoint(sink, ctrl, &mut prog).await?;
+                    let n = src
+                        .read(&mut buf)
+                        .await
+                        .map_err(|e| format!("读取 {} 失败：{e}", f.rel))?;
+                    if n == 0 {
+                        break;
+                    }
+                    throttle(sink, ctrl, &mut prog, n).await?;
+                    dst.write_all(&buf[..n])
+                        .await
+                        .map_err(|e| format!("写入远端 {} 失败：{e}", f.rel))?;
+                    done += n as u64;
+                    if last.elapsed() >= TRANSFER_TICK {
+                        last = Instant::now();
+                        prog.transferred = done;
+                        prog.done_files = file_count(i);
+                        sink.transfer(prog.clone());
+                    }
+                }
+                dst.shutdown()
+                    .await
+                    .map_err(|e| format!("关闭远端 {} 失败：{e}", f.rel))?;
+                // 单个文件收尾就替换，整目录中途失败时已传完的文件也是完整的
+                commit_remote(sftp, &part, &dst_path).await?;
+                apply_remote_attrs(sftp, &dst_path, f.mode, f.mtime).await;
+                Ok(())
             }
-            dst.shutdown()
-                .await
-                .map_err(|e| format!("关闭远端 {} 失败：{e}", f.rel))?;
-            // 单个文件收尾就替换，整目录中途失败时已传完的文件也是完整的
-            commit_remote(sftp, &part, &dst_path).await?;
+            .await;
+            if let Err(e) = one {
+                if e.to_string() == CANCELED_ERR {
+                    return Err(e);
+                }
+                let dir_rel = f.rel.rsplit_once('/').map_or("", |(d, _)| d);
+                let target_dir = if dir_rel.is_empty() {
+                    remote.clone()
+                } else {
+                    join_remote(&remote, dir_rel)
+                };
+                prog.failed_files.push(FailedFile {
+                    name: f.rel.clone(),
+                    error: e.to_string(),
+                    source: f.src.clone(),
+                    target_dir,
+                });
+                prog.done_files = file_count(i + 1);
+                sink.transfer(prog.clone());
+            }
+        }
+        if !prog.failed_files.is_empty() {
+            return Err(format!("{} 个文件传输失败", prog.failed_files.len()).into());
         }
         Ok(())
     }
@@ -1202,6 +1300,7 @@ async fn download_one(
             .open(remote)
             .await
             .map_err(|e| format!("打开远端文件失败：{e}"))?;
+        let rmeta = sftp.metadata(remote).await.ok();
         if offset > 0 {
             src.seek(SeekFrom::Start(offset))
                 .await
@@ -1244,6 +1343,9 @@ async fn download_one(
         }
         out.flush().await.ok();
         commit_local(&part, target)?;
+        if let Some(m) = rmeta {
+            apply_local_attrs(target, m.permissions.map(|p| p & 0o7777), m.mtime);
+        }
         Ok(())
     }
     .await;
@@ -1257,6 +1359,7 @@ fn local_join(root: &Path, rel: &str) -> PathBuf {
         .fold(root.to_path_buf(), |p, seg| p.join(seg))
 }
 
+#[allow(clippy::too_many_lines)]
 async fn download_tree(
     sink: &Arc<dyn EventSink>,
     sftp: &SftpSession,
@@ -1313,57 +1416,79 @@ async fn download_tree(
                 sink.transfer(prog.clone());
                 continue;
             }
-            let offset = local_resume_offset(&part, f.size);
-            if offset > 0 {
-                done += offset;
-                prog.transferred = done;
-                sink.transfer(prog.clone());
-            }
-
-            let mut src = sftp
-                .open(f.src.as_str())
-                .await
-                .map_err(|e| format!("打开远端 {} 失败：{e}", f.rel))?;
-            if offset > 0 {
-                src.seek(SeekFrom::Start(offset))
-                    .await
-                    .map_err(|e| format!("定位远端 {} 失败：{e}", f.rel))?;
-            }
-            let mut out = if offset > 0 {
-                tokio::fs::OpenOptions::new()
-                    .append(true)
-                    .open(&part)
-                    .await
-                    .map_err(|e| format!("打开本地临时 {} 失败：{e}", f.rel))?
-            } else {
-                tokio::fs::File::create(&part)
-                    .await
-                    .map_err(|e| format!("创建本地临时 {} 失败：{e}", f.rel))?
-            };
-
-            loop {
-                checkpoint(sink, ctrl, &mut prog).await?;
-                let n = src
-                    .read(&mut buf)
-                    .await
-                    .map_err(|e| format!("读取远端 {} 失败：{e}", f.rel))?;
-                if n == 0 {
-                    break;
-                }
-                throttle(sink, ctrl, &mut prog, n).await?;
-                out.write_all(&buf[..n])
-                    .await
-                    .map_err(|e| format!("写入本地 {} 失败：{e}", f.rel))?;
-                done += n as u64;
-                if last.elapsed() >= TRANSFER_TICK {
-                    last = Instant::now();
+            let one: AppResult<()> = async {
+                let offset = local_resume_offset(&part, f.size);
+                if offset > 0 {
+                    done += offset;
                     prog.transferred = done;
-                    prog.done_files = file_count(i);
                     sink.transfer(prog.clone());
                 }
+
+                let mut src = sftp
+                    .open(f.src.as_str())
+                    .await
+                    .map_err(|e| format!("打开远端 {} 失败：{e}", f.rel))?;
+                if offset > 0 {
+                    src.seek(SeekFrom::Start(offset))
+                        .await
+                        .map_err(|e| format!("定位远端 {} 失败：{e}", f.rel))?;
+                }
+                let mut out = if offset > 0 {
+                    tokio::fs::OpenOptions::new()
+                        .append(true)
+                        .open(&part)
+                        .await
+                        .map_err(|e| format!("打开本地临时 {} 失败：{e}", f.rel))?
+                } else {
+                    tokio::fs::File::create(&part)
+                        .await
+                        .map_err(|e| format!("创建本地临时 {} 失败：{e}", f.rel))?
+                };
+
+                loop {
+                    checkpoint(sink, ctrl, &mut prog).await?;
+                    let n = src
+                        .read(&mut buf)
+                        .await
+                        .map_err(|e| format!("读取远端 {} 失败：{e}", f.rel))?;
+                    if n == 0 {
+                        break;
+                    }
+                    throttle(sink, ctrl, &mut prog, n).await?;
+                    out.write_all(&buf[..n])
+                        .await
+                        .map_err(|e| format!("写入本地 {} 失败：{e}", f.rel))?;
+                    done += n as u64;
+                    if last.elapsed() >= TRANSFER_TICK {
+                        last = Instant::now();
+                        prog.transferred = done;
+                        prog.done_files = file_count(i);
+                        sink.transfer(prog.clone());
+                    }
+                }
+                out.flush().await.ok();
+                commit_local(&part, &dest_path)?;
+                apply_local_attrs(&dest_path, f.mode, f.mtime);
+                Ok(())
             }
-            out.flush().await.ok();
-            commit_local(&part, &dest_path)?;
+            .await;
+            if let Err(e) = one {
+                if e.to_string() == CANCELED_ERR {
+                    return Err(e);
+                }
+                let target_dir = dest_path.parent().unwrap_or(target).display().to_string();
+                prog.failed_files.push(FailedFile {
+                    name: f.rel.clone(),
+                    error: e.to_string(),
+                    source: f.src.clone(),
+                    target_dir,
+                });
+                prog.done_files = file_count(i + 1);
+                sink.transfer(prog.clone());
+            }
+        }
+        if !prog.failed_files.is_empty() {
+            return Err(format!("{} 个文件传输失败", prog.failed_files.len()).into());
         }
         Ok(())
     }
@@ -1504,6 +1629,19 @@ mod tests {
         assert_eq!(local_resume_offset(&part, 100), 0);
         assert!(!part.exists());
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn apply_local_attrs_restores_mtime() {
+        let dir = std::env::temp_dir().join(format!("coreterm-attrs-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("a.txt");
+        std::fs::write(&target, b"x").unwrap();
+        apply_local_attrs(&target, None, Some(1_234_567_890));
+        let meta = std::fs::metadata(&target).unwrap();
+        let (_, mtime) = local_attrs(&meta);
+        assert_eq!(mtime, Some(1_234_567_890));
         std::fs::remove_dir_all(&dir).ok();
     }
 
