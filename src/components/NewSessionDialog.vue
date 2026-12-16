@@ -16,6 +16,7 @@ import {
   type ProxyConfig,
   type SessionMeta,
 } from "../store";
+import { adhocSaveDefaults } from "../utils/adhocSave";
 import { errText } from "../utils/error";
 import { allGroupPaths, normalizeGroup } from "../utils/groups";
 import ModalDialog from "./common/ModalDialog.vue";
@@ -208,16 +209,7 @@ watch(
         user: adhoc.user || "root",
       });
       form.value = {
-        name: adhoc.name || `${adhoc.user}@${adhoc.host}`,
-        group: "",
-        host: adhoc.host,
-        port: adhoc.port || 22,
-        user: adhoc.user || "root",
-        savePassword: !!saved,
-        authType: "password",
-        keyPath: "",
-        autoLog: store.ui.autoLogDefault,
-        forwardAgent: false,
+        ...adhocSaveDefaults(adhoc, !!saved, store.ui.autoLogDefault),
         proxyKind: "direct",
         proxyHost: "",
         proxyPort: 1080,
