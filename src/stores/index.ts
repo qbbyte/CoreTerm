@@ -32,6 +32,7 @@ export * from "./sysmon";
 export * from "./logtail";
 export * from "./ports";
 export * from "./transfer";
+export * from "./transferRetry";
 export * from "./credential";
 export * from "./format";
 export * from "./history";

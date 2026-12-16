@@ -28,3 +28,26 @@ export function labelOf(status: string): string {
   if (status === "failed") return "失败";
   return "";
 }
+
+/** 只有失败且手里有原始请求参数的任务才显示重试 */
+export function canRetryTask(status: string, hasInfo: boolean): boolean {
+  return status === "failed" && hasInfo;
+}
+
+/**
+ * 后端按来源顺序返回任务 id，这里按同一下标配对；
+ * 数量对不上（或来源为空）的项直接跳过，宁可少一条可重试也不张冠李戴。
+ */
+export function pairTransferSources(
+  sources: string[],
+  tids: string[]
+): { tid: string; source: string }[] {
+  const out: { tid: string; source: string }[] = [];
+  const n = Math.min(sources.length, tids.length);
+  for (let i = 0; i < n; i++) {
+    const source = sources[i];
+    const tid = tids[i];
+    if (source && tid) out.push({ tid, source });
+  }
+  return out;
+}

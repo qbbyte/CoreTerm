@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { TransferTask } from "../types";
-import { labelOf, pctOf } from "./transfer";
+import { canRetryTask, labelOf, pairTransferSources, pctOf } from "./transfer";
 
 function task(patch: Partial<TransferTask>): TransferTask {
   return {
@@ -49,5 +49,36 @@ describe("labelOf", () => {
   it("结束态给中文标签", () => {
     expect(labelOf("done")).toBe("完成");
     expect(labelOf("failed")).toBe("失败");
+  });
+});
+
+describe("canRetryTask", () => {
+  it("只有失败且保留原始参数的任务可重试", () => {
+    expect(canRetryTask("failed", true)).toBe(true);
+    expect(canRetryTask("running", true)).toBe(false);
+    expect(canRetryTask("done", true)).toBe(false);
+    expect(canRetryTask("failed", false)).toBe(false);
+  });
+});
+
+describe("pairTransferSources", () => {
+  it("按顺序把来源与任务 id 配对", () => {
+    expect(pairTransferSources(["a.txt", "b.txt"], ["t1", "t2"])).toEqual([
+      { tid: "t1", source: "a.txt" },
+      { tid: "t2", source: "b.txt" },
+    ]);
+  });
+
+  it("数量对不上时只保留能配上的项", () => {
+    expect(pairTransferSources(["a.txt", "b.txt"], ["t1"])).toEqual([
+      { tid: "t1", source: "a.txt" },
+    ]);
+    expect(pairTransferSources(["a.txt"], ["t1", "t2"])).toEqual([{ tid: "t1", source: "a.txt" }]);
+  });
+
+  it("空来源不登记，避免重试时发出空路径", () => {
+    expect(pairTransferSources(["", "b.txt"], ["t1", "t2"])).toEqual([
+      { tid: "t2", source: "b.txt" },
+    ]);
   });
 });

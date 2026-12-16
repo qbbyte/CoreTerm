@@ -25,7 +25,7 @@ import {
   sftpUpload,
 } from "../api/sftp";
 import type { RemoteAttrs, RemoteEntry } from "../types";
-import { trackTransfers } from "./transfer";
+import { trackTransfers } from "./transferRetry";
 import { b64ToBytes, makeDecoder } from "../utils/bytes";
 import { errText } from "../utils/error";
 import { store } from "./state";
