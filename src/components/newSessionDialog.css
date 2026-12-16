@@ -1,0 +1,372 @@
+/* 外壳（遮罩、卡片、Esc、焦点圈定）走 components/common/ModalDialog.vue，这里只留内部布局 */
+.dlg-head {
+  display: flex;
+  align-items: center;
+  height: 48px;
+  padding: 0 14px 0 var(--pad-dialog-x);
+  border-bottom: 1px solid var(--c-border-subtle);
+}
+.dlg-title {
+  flex: 1 1 auto;
+  font-size: var(--fs-15);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.close {
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-sm);
+  color: var(--c-text-tertiary);
+  transition:
+    background var(--dur-fast),
+    color var(--dur-fast);
+}
+.close:hover {
+  background: var(--c-bg-hover);
+  color: var(--c-text-primary);
+}
+
+/* 字段之间的纵向节奏：12px 的行距 + 6px 的标签间距，四个主题完全一致，
+   变的只有颜色，所以来回切主题不会出现"某套看着更挤"的感觉 */
+.dlg-body {
+  padding: 18px var(--pad-dialog-x) 20px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  /* 上限在卡片上（ModalDialog 的 max-height），这里吃掉剩余高度并滚动；
+     min-height:0 缺了 flex 子项不会缩 */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+.row {
+  display: flex;
+  gap: var(--s-2);
+}
+.grow {
+  flex: 1 1 auto;
+}
+.port {
+  flex: 0 0 96px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.label {
+  font-size: var(--fs-11);
+  color: var(--c-text-secondary);
+}
+.input {
+  height: 32px;
+  width: 100%;
+  padding: 0 10px;
+  border: 1px solid var(--c-field-border);
+  border-radius: var(--r-md);
+  background: var(--c-field-bg);
+  font-size: var(--fs-13);
+  outline: none;
+  transition:
+    border-color var(--dur-fast),
+    background var(--dur-fast),
+    box-shadow var(--dur-fast);
+}
+.input::placeholder {
+  color: var(--c-text-tertiary);
+  opacity: 0.75;
+}
+.input:hover {
+  border-color: var(--c-text-disabled);
+}
+.input:focus {
+  border-color: var(--c-accent);
+  background: var(--c-field-bg-focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-accent) 16%, transparent);
+}
+.err {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  background: var(--c-danger-soft);
+  font-size: var(--fs-12);
+  color: var(--c-danger);
+}
+.note {
+  margin: 2px 0 0;
+  font-size: var(--fs-11);
+  line-height: 1.65;
+  color: var(--c-text-tertiary);
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-12);
+  color: var(--c-text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+.check input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--c-accent);
+  cursor: pointer;
+}
+
+/* 认证方式分段控件：与新建连接弹窗里的形态保持一致 */
+.seg {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--r-md);
+  background: var(--c-field-bg);
+  border: 1px solid var(--c-field-border);
+}
+.seg button {
+  flex: 1 1 0;
+  height: 26px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-12);
+  color: var(--c-text-secondary);
+  transition:
+    background var(--dur-fast),
+    color var(--dur-fast);
+}
+.seg button:hover {
+  color: var(--c-text-primary);
+}
+/* 选中态用强调色淡底 + 强调色字：深色主题下比"白底+投影"更清楚，也不抢输入框的注意力 */
+.seg button.on {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+  font-weight: 500;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-accent) 22%, transparent);
+}
+.key-row {
+  display: flex;
+  gap: 6px;
+}
+
+/* 私钥指纹预览：一行小字，不占整块版面 */
+.key-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: -2px;
+  padding: 0 2px;
+}
+.key-preview .fp {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 10.5px;
+  color: var(--c-text-tertiary);
+}
+.key-preview .mini {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--c-border-subtle);
+  border-radius: 5px;
+  font-size: 10.5px;
+  color: var(--c-text-secondary);
+  transition:
+    border-color var(--dur-fast),
+    color var(--dur-fast),
+    background var(--dur-fast);
+}
+.key-preview .mini:hover {
+  border-color: var(--c-accent);
+  color: var(--c-accent);
+  background: var(--c-accent-soft);
+}
+
+/* 连接途径：默认收起，展开后与其它字段同宽 */
+.adv {
+  border: 1px solid var(--c-field-border);
+  border-radius: var(--r-md);
+  background: var(--c-field-bg);
+  padding: 0 10px;
+  transition: border-color var(--dur-fast);
+}
+.adv:hover {
+  border-color: var(--c-text-disabled);
+}
+.adv summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  font-size: var(--fs-12);
+  color: var(--c-text-secondary);
+  cursor: pointer;
+  list-style: none;
+}
+.adv summary::-webkit-details-marker {
+  display: none;
+}
+.adv-arrow {
+  color: var(--c-text-tertiary);
+  transition: transform var(--dur-fast);
+}
+.adv[open] .adv-arrow {
+  transform: rotate(90deg);
+}
+.adv-state {
+  margin-left: auto;
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+}
+.adv-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: 2px 0 12px;
+}
+
+/* 跳板链：每一跳是一张浅底小卡，序号在左，路径一目了然 */
+.hop {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: 8px 10px 10px;
+  border: 1px solid var(--c-border-subtle);
+  border-radius: var(--r-md);
+  background: var(--c-bg-subtle);
+}
+.hop-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hop-idx {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--c-on-accent);
+  background: var(--c-accent);
+}
+.hop-name {
+  font-size: var(--fs-11);
+  font-weight: 600;
+  color: var(--c-text-secondary);
+}
+.hop-name em {
+  margin-left: 6px;
+  font-style: normal;
+  font-weight: 400;
+  color: var(--c-text-tertiary);
+}
+.hop-del {
+  margin-left: auto;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-xs);
+  color: var(--c-text-tertiary);
+}
+.hop-del:hover {
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
+}
+.hop-add {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px dashed var(--c-field-border);
+  border-radius: var(--r-md);
+  font-size: var(--fs-11);
+  color: var(--c-text-secondary);
+}
+.hop-add:hover {
+  border-color: var(--c-accent);
+  color: var(--c-accent);
+}
+.pick {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--c-field-border);
+  border-radius: var(--r-md);
+  background: var(--c-field-bg);
+  color: var(--c-text-secondary);
+  transition:
+    border-color var(--dur-fast),
+    color var(--dur-fast),
+    background var(--dur-fast);
+}
+.pick:hover {
+  border-color: var(--c-accent);
+  color: var(--c-accent);
+  background: var(--c-accent-soft);
+}
+.pick:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.dlg-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s-2);
+  padding: 12px var(--pad-dialog-x);
+  border-top: 1px solid var(--c-border-subtle);
+  background: var(--c-bg-subtle);
+  /* 滚动只发生在 body 里，按钮条自身不参与压缩 */
+  flex: 0 0 auto;
+}
+.btn-ghost,
+.btn-primary {
+  height: 32px;
+  min-width: 76px;
+  padding: 0 16px;
+  border-radius: var(--r-md);
+  font-size: var(--fs-13);
+  transition:
+    background var(--dur-fast),
+    border-color var(--dur-fast),
+    color var(--dur-fast);
+}
+.btn-ghost {
+  border: 1px solid var(--c-field-border);
+  color: var(--c-text-secondary);
+  background: transparent;
+}
+.btn-ghost:hover {
+  background: var(--c-bg-hover);
+  color: var(--c-text-primary);
+}
+.btn-primary {
+  background: var(--c-accent);
+  color: var(--c-on-accent);
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+.btn-primary:hover:not(:disabled) {
+  background: var(--c-accent-hover);
+}
+.btn-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
