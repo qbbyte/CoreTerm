@@ -33,6 +33,7 @@ import {
   focusHostSearch,
   jumpTab,
   pruneSessionLogs,
+  setTransferLimit,
 } from "./store";
 import { pushLog } from "./stores/eventlog";
 import type { AppNotice, AuthPrompt } from "./types";
@@ -107,6 +108,8 @@ onMounted(async () => {
   // 恢复完再挂持久化，否则恢复前那一瞬的空标签会把上次的记录冲掉
   setupWorkspacePersist();
   initTransferEvents();
+  // 把上次保存的限速下发给后端（限速值是全局的，重启后也要继续生效）
+  void setTransferLimit(store.ui.transferLimit);
   initLogTailEvents();
   // 1280 以下默认收起工具面板：三列会挤到终端放不下一行命令。
   // 用 Ctrl+J 或左侧导航随时能唤回来，所以不持久化这个判断。

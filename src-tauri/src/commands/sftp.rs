@@ -115,6 +115,7 @@ pub async fn sftp_push_from_edit(
 }
 
 /// 上传本地文件到远端目录，返回本批任务 id。
+/// `skip_completed` 仅在失败重试 / 重启恢复时为 true：整目录里已完整落盘的文件跳过。
 #[tauri::command]
 pub async fn sftp_upload(
     app: AppHandle,
@@ -122,8 +123,16 @@ pub async fn sftp_upload(
     id: String,
     local_paths: Vec<String>,
     remote_dir: String,
+    skip_completed: bool,
 ) -> AppResult<Vec<String>> {
-    sftp::upload(sink_of(&app), state.inner(), &id, local_paths, remote_dir)
+    sftp::upload(
+        sink_of(&app),
+        state.inner(),
+        &id,
+        local_paths,
+        remote_dir,
+        skip_completed,
+    )
 }
 
 /// 下载远端文件到本地目录，返回本批任务 id。
@@ -134,11 +143,31 @@ pub async fn sftp_download(
     id: String,
     remote_paths: Vec<String>,
     local_dir: String,
+    skip_completed: bool,
 ) -> AppResult<Vec<String>> {
-    sftp::download(sink_of(&app), state.inner(), &id, remote_paths, local_dir)
+    sftp::download(
+        sink_of(&app),
+        state.inner(),
+        &id,
+        remote_paths,
+        local_dir,
+        skip_completed,
+    )
 }
 
 #[tauri::command]
 pub fn transfer_cancel(tid: String) -> AppResult<()> {
     sftp::cancel(&tid)
+}
+
+/// 暂停 / 继续：任务保持打开的文件与临时文件，原地等待恢复。
+#[tauri::command]
+pub fn transfer_pause(tid: String, paused: bool) -> AppResult<()> {
+    sftp::set_paused(&tid, paused)
+}
+
+/// 设置全局限速（字节/秒，0 = 不限速）。
+#[tauri::command]
+pub fn transfer_set_limit(bytes_per_sec: u64) {
+    sftp::set_limit(bytes_per_sec);
 }

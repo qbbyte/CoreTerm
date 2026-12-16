@@ -40,6 +40,8 @@ import {
   readSnippets,
   readTermFont,
   readTermTheme,
+  readTransferLimit,
+  readTransfers,
   readUiTheme,
   type ForwardBookmark,
 } from "./persist";
@@ -164,8 +166,8 @@ export const store = reactive({
     localError: "",
   },
 
-  /** 真实传输队列，初始为空 */
-  transfers: [] as TransferTask[],
+  /** 真实传输队列：启动时从本地恢复上次记录（未完成的标为已中断） */
+  transfers: readTransfers() as TransferTask[],
 
   /** 端口转发：只显示当前活动会话的规则，权威数据仍在 Rust 侧 */
   forwards: [] as ForwardRule[],
@@ -263,6 +265,8 @@ export const store = reactive({
     autoLogDefault: readAutoLog(),
     /** 会话日志最多保留几份；0 表示不限制（默认） */
     logKeep: readLogKeep(),
+    /** 传输全局限速（字节/秒），0 表示不限速；对上传与下载同时生效 */
+    transferLimit: readTransferLimit(),
     /** 待插入到活动终端的文本（由 SFTP 右键等触发，TerminalView 消费后清空） */
     termInsert: "",
     /** 递增即有一次新的插入请求，避免同一段文本被重复消费 */

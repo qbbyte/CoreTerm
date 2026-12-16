@@ -5,7 +5,7 @@
  * 两边都只依赖这里，方向单一。
  */
 
-import type { Snippet, TermFont, TermTheme, UiTheme } from "../types";
+import type { Snippet, TermFont, TermTheme, TransferTask, UiTheme } from "../types";
 import type { SftpSortDir, SftpSortKey } from "../utils/sftp";
 
 const KEY_FONT = "coreterm.termFont";
@@ -43,6 +43,100 @@ export function readSftpSort(): { key: SftpSortKey; dir: SftpSortDir } {
 export function writeSftpSort(sort: { key: SftpSortKey; dir: SftpSortDir }) {
   try {
     localStorage.setItem(KEY_SFTP_SORT, JSON.stringify(sort));
+  } catch {
+    // 忽略
+  }
+}
+
+// ---------------------------------------------------------------- 文件传输
+
+const KEY_TRANSFER_LIMIT = "coreterm.transferLimit";
+const KEY_TRANSFERS = "coreterm.transfers";
+/** 持久化队列最多留最近 100 条，避免长期使用把 localStorage 撑爆 */
+export const TRANSFER_HISTORY_LIMIT = 100;
+
+/** 全局限速（字节/秒），0 = 不限速 */
+export function readTransferLimit(): number {
+  try {
+    const raw = localStorage.getItem(KEY_TRANSFER_LIMIT);
+    const n = raw === null ? 0 : Number(raw);
+    if (Number.isFinite(n) && n > 0) return Math.round(n);
+  } catch {
+    // 忽略
+  }
+  return 0;
+}
+
+export function writeTransferLimit(bytesPerSec: number) {
+  try {
+    localStorage.setItem(KEY_TRANSFER_LIMIT, String(bytesPerSec));
+  } catch {
+    // 忽略
+  }
+}
+
+/**
+ * 读取上次退出时保存的传输队列。
+ *
+ * 启动时后端没有任何任务在跑，所以 running / paused 一律视为「已中断」，
+ * 保留原始路径与会话信息，等用户重新连上对应会话后点继续。
+ * 逐条校验类型：localStorage 用户可改，坏条目直接丢弃。
+ */
+export function readTransfers(): TransferTask[] {
+  try {
+    const raw = localStorage.getItem(KEY_TRANSFERS);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const out: TransferTask[] = [];
+    for (const item of parsed) {
+      if (typeof item !== "object" || item === null) continue;
+      const t = item as Partial<TransferTask>;
+      if (typeof t.id !== "string" || !t.id) continue;
+      if (t.dir !== "up" && t.dir !== "down") continue;
+      if (typeof t.name !== "string" || typeof t.target !== "string") continue;
+      const status = t.status;
+      if (
+        status !== "running" &&
+        status !== "paused" &&
+        status !== "done" &&
+        status !== "failed" &&
+        status !== "interrupted"
+      ) {
+        continue;
+      }
+      const num = (v: unknown, fallback: number) =>
+        typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : fallback;
+      out.push({
+        id: t.id,
+        name: t.name,
+        dir: t.dir,
+        target: t.target,
+        size: num(t.size, 0),
+        transferred: num(t.transferred, 0),
+        files: num(t.files, 1),
+        doneFiles: num(t.doneFiles, 0),
+        speed: 0,
+        status: status === "running" || status === "paused" ? "interrupted" : status,
+        error: typeof t.error === "string" ? t.error : undefined,
+        sessionId: typeof t.sessionId === "string" ? t.sessionId : "",
+        sessionName: typeof t.sessionName === "string" ? t.sessionName : "",
+        source: typeof t.source === "string" ? t.source : "",
+        createdAt: num(t.createdAt, 0),
+      });
+      if (out.length >= TRANSFER_HISTORY_LIMIT) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/** 落盘当前队列（不含瞬时速度）；写入失败静默忽略 */
+export function writeTransfers(list: TransferTask[]) {
+  try {
+    const slim = list.slice(0, TRANSFER_HISTORY_LIMIT).map((t) => ({ ...t, speed: 0 }));
+    localStorage.setItem(KEY_TRANSFERS, JSON.stringify(slim));
   } catch {
     // 忽略
   }

@@ -5,6 +5,7 @@
  */
 
 import { ptyInput } from "../api/ssh";
+import { transferSetLimit } from "../api/sftp";
 import type { Snippet, TermFont, TermTheme, UiTheme } from "../types";
 import {
   writeAutoLog,
@@ -15,6 +16,7 @@ import {
   writeSnippets,
   writeTermFont,
   writeTermTheme,
+  writeTransferLimit,
   writeUiTheme,
   writeOsBrand,
 } from "./persist";
@@ -155,6 +157,21 @@ export async function setLogKeep(n: number): Promise<number> {
   store.ui.logKeep = keep;
   writeLogKeep(keep);
   return keep > 0 ? pruneSessionLogs(keep) : 0;
+}
+
+/**
+ * 设置全局限速（字节/秒，0 = 不限速）。
+ * 写偏好并立刻通知后端：正在跑的任务也会按新上限放慢。
+ */
+export async function setTransferLimit(bytesPerSec: number): Promise<void> {
+  const n = Number.isFinite(bytesPerSec) && bytesPerSec > 0 ? Math.round(bytesPerSec) : 0;
+  store.ui.transferLimit = n;
+  writeTransferLimit(n);
+  try {
+    await transferSetLimit(n);
+  } catch {
+    // 浏览器预览没有 Tauri 后端，静默忽略
+  }
 }
 
 /**

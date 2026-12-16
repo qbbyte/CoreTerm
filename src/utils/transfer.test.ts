@@ -49,15 +49,21 @@ describe("labelOf", () => {
   it("结束态给中文标签", () => {
     expect(labelOf("done")).toBe("完成");
     expect(labelOf("failed")).toBe("失败");
+    expect(labelOf("paused")).toBe("已暂停");
+    expect(labelOf("interrupted")).toBe("已中断");
+    expect(labelOf("running")).toBe("");
   });
 });
 
 describe("canRetryTask", () => {
-  it("只有失败且保留原始参数的任务可重试", () => {
+  it("只有失败或中断且保留原始参数的任务可重试", () => {
     expect(canRetryTask("failed", true)).toBe(true);
+    expect(canRetryTask("interrupted", true)).toBe(true);
+    expect(canRetryTask("paused", true)).toBe(false);
     expect(canRetryTask("running", true)).toBe(false);
     expect(canRetryTask("done", true)).toBe(false);
     expect(canRetryTask("failed", false)).toBe(false);
+    expect(canRetryTask("interrupted", false)).toBe(false);
   });
 });
 

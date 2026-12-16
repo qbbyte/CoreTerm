@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed } from "vue";
-import { ArrowUp, ArrowDown, X, Inbox, RotateCw } from "lucide-vue-next";
+import { ArrowUp, ArrowDown, X, Inbox, Pause, Play, RotateCw } from "lucide-vue-next";
 import {
   store,
   fmtSize,
@@ -8,7 +8,10 @@ import {
   cancelTransfer,
   clearFinished,
   canRetryTransfer,
+  pauseTransfer,
+  resumePausedTransfer,
   retryTransfer,
+  transferBlockedReason,
 } from "../store";
 import { labelOf, pctOf } from "../utils/transfer";
 
@@ -19,14 +22,39 @@ const filter = ref<"all" | "running" | "done">("all");
 
 const list = computed(() => {
   if (filter.value === "all") return store.transfers;
-  if (filter.value === "running") return store.transfers.filter((t) => t.status === "running");
+  if (filter.value === "running") {
+    // 「未完成」：运行中、已暂停，以及上次退出留下 / 失败待重试的任务
+    return store.transfers.filter(
+      (t) =>
+        t.status === "running" ||
+        t.status === "paused" ||
+        t.status === "interrupted" ||
+        t.status === "failed"
+    );
+  }
   return store.transfers.filter((t) => t.status === "done");
 });
 
+/** 正在占用带宽的任务数（暂停与已中断不计） */
 const runningCount = computed(() => store.transfers.filter((t) => t.status === "running").length);
+const cancelableCount = computed(
+  () => store.transfers.filter((t) => t.status === "running" || t.status === "paused").length
+);
 
 function cancelAll() {
-  store.transfers.filter((t) => t.status === "running").forEach((t) => cancelTransfer(t.id));
+  store.transfers
+    .filter((t) => t.status === "running" || t.status === "paused")
+    .forEach((t) => cancelTransfer(t.id));
+}
+
+/** 重试 / 继续按钮的提示：原会话未连接时说明原因并禁用 */
+function retryTitle(id: string): string {
+  const reason = transferBlockedReason(id);
+  if (reason) return reason;
+  const t = store.transfers.find((x) => x.id === id);
+  return t?.status === "interrupted"
+    ? "继续传输（已完成的文件会跳过）"
+    : "重新传输（单文件从断点续传，目录跳过已完成文件）";
 }
 </script>
 
@@ -42,14 +70,14 @@ function cancelAll() {
           全部
         </button>
         <button class="seg" :class="{ 'seg-on': filter === 'running' }" @click="filter = 'running'">
-          进行中
+          未完成
         </button>
         <button class="seg" :class="{ 'seg-on': filter === 'done' }" @click="filter = 'done'">
           已完成
         </button>
       </div>
       <span class="grow"></span>
-      <button class="link" :disabled="!runningCount" @click="cancelAll">全部取消</button>
+      <button class="link" :disabled="!cancelableCount" @click="cancelAll">全部取消</button>
       <button class="link" :disabled="!store.transfers.length" @click="clearFinished">
         清空已完成
       </button>
@@ -68,11 +96,21 @@ function cancelAll() {
               {{ Math.min(t.doneFiles, t.files) }}/{{ t.files }}
             </span>
           </span>
-          <span class="tpath ellipsis tabular">{{ t.target }}</span>
+          <span
+            class="tpath ellipsis tabular"
+            :title="t.sessionName ? `${t.sessionName} · ${t.target}` : t.target"
+            >{{ t.target }}</span
+          >
           <span class="tstate">
             <span v-if="t.status === 'done'" class="tag tag-success">完成</span>
             <span v-else-if="t.status === 'failed'" class="tag tag-danger" :title="t.error"
               >失败</span
+            >
+            <span
+              v-else-if="t.status === 'interrupted'"
+              class="tag tag-warn"
+              :title="t.error || '上次退出时未完成，连接原会话后可继续'"
+              >已中断</span
             >
             <span v-else class="tsize tabular"
               >{{ fmtSize(t.transferred) }} / {{ fmtSize(t.size) }}</span
@@ -85,6 +123,22 @@ function cancelAll() {
             <button
               v-if="t.status === 'running'"
               class="mini"
+              title="暂停"
+              @click="pauseTransfer(t.id)"
+            >
+              <Pause :size="11" :stroke-width="1.5" />
+            </button>
+            <button
+              v-else-if="t.status === 'paused'"
+              class="mini"
+              title="继续"
+              @click="resumePausedTransfer(t.id)"
+            >
+              <Play :size="11" :stroke-width="1.5" />
+            </button>
+            <button
+              v-if="t.status === 'running' || t.status === 'paused'"
+              class="mini"
               title="取消"
               @click="cancelTransfer(t.id)"
             >
@@ -93,16 +147,25 @@ function cancelAll() {
             <button
               v-else-if="canRetryTransfer(t.id)"
               class="mini mini-retry"
-              title="重新传输（单文件从断点续传）"
+              :title="retryTitle(t.id)"
+              :disabled="!!transferBlockedReason(t.id)"
               @click="retryTransfer(t.id)"
             >
-              <RotateCw :size="11" :stroke-width="1.5" />
+              <component
+                :is="t.status === 'interrupted' ? Play : RotateCw"
+                :size="11"
+                :stroke-width="1.5"
+              />
             </button>
           </span>
           <span class="bar">
             <span
               class="bar-in"
-              :class="{ 'bar-done': t.status === 'done', 'bar-fail': t.status === 'failed' }"
+              :class="{
+                'bar-done': t.status === 'done',
+                'bar-fail': t.status === 'failed' || t.status === 'interrupted',
+                'bar-paused': t.status === 'paused',
+              }"
               :style="{ width: pctOf(t) + '%' }"
             ></span>
           </span>
@@ -248,12 +311,37 @@ function cancelAll() {
   border-radius: var(--r-xs);
   color: var(--c-text-tertiary);
 }
-.mini:hover {
+.mini:hover:not(:disabled) {
   background: var(--c-bg-sunken);
   color: var(--c-text-primary);
 }
-.mini-retry:hover {
+.mini:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.mini-retry:hover:not(:disabled) {
   color: var(--c-accent);
+}
+.tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--r-xs);
+  font-size: 10px;
+  line-height: 1;
+}
+.tag-success {
+  color: var(--c-success);
+  background: var(--c-success-soft);
+}
+.tag-danger {
+  color: var(--c-danger);
+  background: var(--c-danger-soft);
+}
+.tag-warn {
+  color: var(--c-warning);
+  background: var(--c-warning-soft);
 }
 .bar {
   position: absolute;
@@ -276,6 +364,9 @@ function cancelAll() {
 }
 .bar-fail {
   background: var(--c-danger);
+}
+.bar-paused {
+  background: var(--c-warning);
 }
 
 .empty {

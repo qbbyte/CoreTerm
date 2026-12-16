@@ -11,7 +11,8 @@
  *   workspace.ts  标签 / 分屏 / 所在页面的恢复与持久化
  *   sftp.ts       远端目录与上传下载
  *   forward.ts    端口转发（-L / -D）
- *   transfer.ts   传输队列事件
+ *   transfer.ts   传输进度事件
+ *   transferQueue.ts 传输队列持久化 / 暂停 / 重试 / 恢复
  *   credential.ts 系统凭据库
  *   format.ts     数值格式化
  */
@@ -32,7 +33,7 @@ export * from "./sysmon";
 export * from "./logtail";
 export * from "./ports";
 export * from "./transfer";
-export * from "./transferRetry";
+export * from "./transferQueue";
 export * from "./credential";
 export * from "./format";
 export * from "./history";

@@ -14,7 +14,7 @@ export type UiTheme = "light" | "solarized" | "dark" | "night";
 
 export type TransferDirection = "up" | "down";
 
-export type TransferStatus = "running" | "done" | "failed";
+export type TransferStatus = "running" | "paused" | "done" | "failed" | "interrupted";
 
 export interface SessionMeta {
   id: string;
@@ -304,6 +304,14 @@ export interface TransferTask {
   speed: number;
   status: TransferStatus;
   error?: string;
+  /** 发起该任务的稳定会话配置 id（标签 id），重启后据此找回会话连接 */
+  sessionId?: string;
+  /** 会话显示名，仅用于界面提示 */
+  sessionName?: string;
+  /** 该任务的单个顶层来源路径（上传为本地绝对路径，下载为远端绝对路径） */
+  source?: string;
+  /** 创建时间戳（毫秒） */
+  createdAt?: number;
 }
 
 /** `sftp:progress` 事件的 payload。 */

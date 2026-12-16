@@ -32,13 +32,34 @@ export const sftpReadText = (
 export const sftpCheckConflict = (id: string, localPaths: string[], remoteDir: string) =>
   invoke<string[]>("sftp_check_conflict", { id, localPaths, remoteDir });
 
-export const sftpUpload = (id: string, localPaths: string[], remoteDir: string) =>
-  invoke<string[]>("sftp_upload", { id, localPaths, remoteDir });
+/**
+ * 上传本地文件到远端目录，返回本批任务 id。
+ * `skipCompleted` 只在失败重试 / 重启恢复时为 true：整目录里已完整落盘的文件跳过。
+ */
+export const sftpUpload = (
+  id: string,
+  localPaths: string[],
+  remoteDir: string,
+  skipCompleted = false
+) => invoke<string[]>("sftp_upload", { id, localPaths, remoteDir, skipCompleted });
 
-export const sftpDownload = (id: string, remotePaths: string[], localDir: string) =>
-  invoke<string[]>("sftp_download", { id, remotePaths, localDir });
+/** 下载远端文件到本地目录，返回本批任务 id。 */
+export const sftpDownload = (
+  id: string,
+  remotePaths: string[],
+  localDir: string,
+  skipCompleted = false
+) => invoke<string[]>("sftp_download", { id, remotePaths, localDir, skipCompleted });
 
 export const transferCancel = (tid: string) => invoke<void>("transfer_cancel", { tid });
+
+/** 暂停 / 继续传输任务（原地暂停，保持连接与临时文件） */
+export const transferPause = (tid: string, paused: boolean) =>
+  invoke<void>("transfer_pause", { tid, paused });
+
+/** 设置全局传输限速（字节/秒，0 = 不限速） */
+export const transferSetLimit = (bytesPerSec: number) =>
+  invoke<void>("transfer_set_limit", { bytesPerSec });
 
 /** 用本机编辑器打开远端文件：先落到临时目录，返回本地绝对路径。 */
 export const sftpFetchForEdit = (id: string, path: string) =>

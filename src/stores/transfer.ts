@@ -1,27 +1,16 @@
 /**
- * 传输队列：订阅 `sftp:progress` 事件维护列表，处理取消与清理。
+ * 传输进度事件订阅：把后端 `sftp:progress` 合并进队列，并维护速度估算。
  *
+ * 队列持久化、暂停/继续、重试/恢复在 `transferQueue.ts`，这里只负责事件入口。
  * 速度不是 Rust 侧给的，而是前端按两次进度回调的字节差 / 时间差估算，
  * 所以只有间隔够长（≥200ms）才更新，避免抖动成乱跳的数字。
  */
 
 import { listen } from "@tauri-apps/api/event";
-import { transferCancel } from "../api/sftp";
-import type { TransferProgressEvent, TransferTask } from "../types";
+import type { TransferProgressEvent } from "../types";
 import { pushLog } from "./eventlog";
 import { refreshDir } from "./sftp";
-import { store } from "./state";
-import { forgetTransferRetry } from "./transferRetry";
-
-export function cancelTransfer(tid: string) {
-  transferCancel(tid).catch(() => {});
-}
-
-export function clearFinished() {
-  const kept = store.transfers.filter((t) => t.status === "running");
-  forgetTransferRetry(store.transfers.filter((t) => t.status !== "running").map((t) => t.id));
-  store.transfers = kept;
-}
+import { applyTransferProgress } from "./transferQueue";
 
 const speedTrack = new Map<string, { t: number; bytes: number; speed: number }>();
 
@@ -30,44 +19,32 @@ export async function initTransferEvents() {
     await listen<TransferProgressEvent>("sftp:progress", (e) => {
       const p = e.payload;
       const now = performance.now();
-      const prev = speedTrack.get(p.tid);
-      let speed = prev?.speed ?? 0;
-      if (prev) {
-        const dt = (now - prev.t) / 1000;
-        if (dt >= 0.2) {
-          speed = Math.max(0, Math.round((p.transferred - prev.bytes) / dt));
-          speedTrack.set(p.tid, { t: now, bytes: p.transferred, speed });
+      let speed = 0;
+
+      if (p.status === "running") {
+        const prev = speedTrack.get(p.tid);
+        if (prev) {
+          const dt = (now - prev.t) / 1000;
+          speed = prev.speed;
+          if (dt >= 0.2) {
+            speed = Math.max(0, Math.round((p.transferred - prev.bytes) / dt));
+            speedTrack.set(p.tid, { t: now, bytes: p.transferred, speed });
+          }
+        } else {
+          speedTrack.set(p.tid, { t: now, bytes: p.transferred, speed: 0 });
         }
       } else {
-        speedTrack.set(p.tid, { t: now, bytes: p.transferred, speed: 0 });
+        // 暂停 / 结束 / 失败后清掉测速基准，恢复或重试时从当前偏移重新起算
+        speedTrack.delete(p.tid);
       }
 
-      const task: TransferTask = {
-        id: p.tid,
-        name: p.name,
-        dir: p.dir,
-        target: p.target,
-        size: p.size,
-        transferred: p.transferred,
-        files: p.files,
-        doneFiles: p.doneFiles,
-        speed: p.status === "running" ? speed : 0,
-        status: p.status,
-        error: p.error ?? undefined,
-      };
+      const task = applyTransferProgress(p, speed);
 
-      const i = store.transfers.findIndex((t) => t.id === p.tid);
-      if (i >= 0) store.transfers[i] = task;
-      else store.transfers.unshift(task);
-
-      if (p.status !== "running") {
-        speedTrack.delete(p.tid);
-        if (p.status === "done") {
-          refreshDir();
-          pushLog("info", "传输", `完成 ${task.name}`);
-        } else if (p.status === "failed") {
-          pushLog("error", "传输", `失败 ${task.name}${task.error ? ` · ${task.error}` : ""}`);
-        }
+      if (p.status === "done") {
+        refreshDir();
+        pushLog("info", "传输", `完成 ${task.name}`);
+      } else if (p.status === "failed") {
+        pushLog("error", "传输", `失败 ${task.name}${task.error ? ` · ${task.error}` : ""}`);
       }
     });
   } catch {

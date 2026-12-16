@@ -16,6 +16,7 @@ import {
   FileKey2,
   FileText,
   FolderOpen,
+  Gauge,
   Info,
   KeyRound,
   RefreshCw,
@@ -30,6 +31,7 @@ import {
   pruneSessionLogs,
   setAutoLogDefault,
   setLogKeep,
+  setTransferLimit,
   store,
 } from "../../store";
 import { sessionsPath as sessionsPathApi } from "../../api/session";
@@ -52,6 +54,25 @@ const KEEP_CHOICES = [
   { value: 200, label: "200 份" },
   { value: 500, label: "500 份" },
 ];
+
+/** 全局限速下拉可选项（字节/秒）；0 = 不限速 */
+const LIMIT_CHOICES = [
+  { value: 0, label: "不限速" },
+  { value: 512 * 1024, label: "512 KB/s" },
+  { value: 1024 * 1024, label: "1 MB/s" },
+  { value: 2 * 1024 * 1024, label: "2 MB/s" },
+  { value: 5 * 1024 * 1024, label: "5 MB/s" },
+];
+/** 手改过 localStorage 存了自定义值时也把它显示在下拉里，避免选中项空白 */
+const limitChoices = computed(() => {
+  const cur = store.ui.transferLimit;
+  if (cur === 0 || LIMIT_CHOICES.some((o) => o.value === cur)) return LIMIT_CHOICES;
+  return [...LIMIT_CHOICES, { value: cur, label: `${Math.round(cur / 1024)} KB/s` }];
+});
+
+function changeTransferLimit(e: Event) {
+  void setTransferLimit(Number((e.target as HTMLSelectElement).value));
+}
 
 const sessionsPath = ref("—");
 const knownPath = ref("—");
@@ -332,6 +353,26 @@ async function clearCreds() {
     @confirm="clearLogs"
     @cancel="confirmClearLogs = false"
   />
+
+  <div class="sec">文件传输</div>
+  <div class="card">
+    <label class="srow">
+      <span class="sico">
+        <Gauge :size="12" :stroke-width="1.5" />
+      </span>
+      <span class="slabel">全局限速</span>
+      <span class="sval">{{ store.ui.transferLimit ? "上传下载共用" : "不限速" }}</span>
+      <select class="select" :value="store.ui.transferLimit" @change="changeTransferLimit">
+        <option v-for="o in limitChoices" :key="o.value" :value="o.value">{{ o.label }}</option>
+      </select>
+    </label>
+  </div>
+
+  <p class="note">
+    <Gauge :size="11" :stroke-width="1.6" class="note-ico" />
+    上传与下载共用同一个速度上限，对所有正在进行的任务立即生效，暂停中的任务不占带宽； 1 KB/s 按
+    1024 字节/秒计算。
+  </p>
 
   <div class="sec">凭据</div>
   <div class="card">

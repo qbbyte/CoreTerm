@@ -25,7 +25,7 @@ import {
   sftpUpload,
 } from "../api/sftp";
 import type { RemoteAttrs, RemoteEntry } from "../types";
-import { trackTransfers } from "./transferRetry";
+import { recordStartedTransfers } from "./transferQueue";
 import { b64ToBytes, makeDecoder } from "../utils/bytes";
 import { errText } from "../utils/error";
 import { canMoveEntry, defaultSortDir, moveTargetPath, type SftpSortKey } from "../utils/sftp";
@@ -311,7 +311,7 @@ export async function uploadLocalPaths(paths: string[]) {
     store.sftp.pendingUpload = { paths, conflicts };
     return;
   }
-  await sftpUpload(id, paths, store.sftp.remotePath);
+  await startUpload(id, paths, store.sftp.remotePath);
 }
 
 /** 冲突弹窗的选择：覆盖同名，或跳过同名 */
@@ -333,15 +333,20 @@ export async function resolveUpload(mode: "overwrite" | "skip") {
   await startUpload(id, paths, store.sftp.remotePath);
 }
 
+/** 稳定会话标识：当前活动标签 id 即会话配置 id，用于队列持久化后找回连接 */
+function currentSessionKey(): string {
+  return store.activeTab || "";
+}
+
 function startUpload(id: string, paths: string[], remoteDir: string) {
-  return sftpUpload(id, paths, remoteDir).then((tids) => {
-    trackTransfers(id, "up", paths, remoteDir, tids);
+  return sftpUpload(id, paths, remoteDir, false).then((tids) => {
+    recordStartedTransfers(currentSessionKey(), "up", paths, remoteDir, tids);
   });
 }
 
 function startDownload(id: string, paths: string[], localDir: string) {
-  return sftpDownload(id, paths, localDir).then((tids) => {
-    trackTransfers(id, "down", paths, localDir, tids);
+  return sftpDownload(id, paths, localDir, false).then((tids) => {
+    recordStartedTransfers(currentSessionKey(), "down", paths, localDir, tids);
   });
 }
 

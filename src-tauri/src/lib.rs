@@ -68,6 +68,8 @@ pub fn run() {
             commands::sftp::sftp_upload,
             commands::sftp::sftp_download,
             commands::sftp::transfer_cancel,
+            commands::sftp::transfer_pause,
+            commands::sftp::transfer_set_limit,
             commands::session::sessions_list,
             commands::session::session_upsert,
             commands::session::session_delete,

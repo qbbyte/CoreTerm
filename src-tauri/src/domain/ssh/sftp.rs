@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use encoding_rs::Encoding;
@@ -16,6 +16,7 @@ use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::OpenFlags;
 use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::sync::Notify;
 
 use super::ClientHandler;
 use super::SshState;
@@ -85,13 +86,116 @@ pub struct FileChunk {
     bytes: String,
 }
 
-struct Transfer {
-    cancel: Arc<AtomicBool>,
+/// 单个传输任务的控制块：取消与暂停都靠原子标志，`Notify` 用来叫醒
+/// 正阻塞在暂停等待里的任务（恢复、取消都必须唤醒，否则暂停中的任务退不出去）。
+struct TransferControl {
+    cancel: AtomicBool,
+    paused: AtomicBool,
+    notify: Notify,
+    /// 整目录重试 / 恢复时是否跳过已完整落盘的文件
+    skip_completed: bool,
 }
 
-fn transfers() -> &'static Mutex<HashMap<String, Transfer>> {
-    static T: OnceLock<Mutex<HashMap<String, Transfer>>> = OnceLock::new();
+impl TransferControl {
+    fn new(skip_completed: bool) -> Self {
+        Self {
+            cancel: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
+            notify: Notify::new(),
+            skip_completed,
+        }
+    }
+}
+
+fn transfers() -> &'static Mutex<HashMap<String, Arc<TransferControl>>> {
+    static T: OnceLock<Mutex<HashMap<String, Arc<TransferControl>>>> = OnceLock::new();
     T.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 全局限速器：所有传输任务共享同一条时间线，保证是总带宽上限而不是每个任务各限一份。
+/// 0 表示不限速。等待时按 50 ms 切片，取消 / 暂停都能及时响应。
+struct RateLimiter {
+    bytes_per_sec: AtomicU64,
+    /// 下一块数据最早可以发出的时刻
+    next_free: tokio::sync::Mutex<Option<Instant>>,
+}
+
+fn limiter() -> &'static RateLimiter {
+    static L: OnceLock<RateLimiter> = OnceLock::new();
+    L.get_or_init(|| RateLimiter {
+        bytes_per_sec: AtomicU64::new(0),
+        next_free: tokio::sync::Mutex::new(None),
+    })
+}
+
+pub(crate) fn set_limit(bytes_per_sec: u64) {
+    limiter()
+        .bytes_per_sec
+        .store(bytes_per_sec, Ordering::Relaxed);
+}
+
+/// 传输循环的检查点：处理取消；暂停时上报一次 `paused` 并阻塞等待恢复。
+///
+/// 用 `notify_one` 而不是 `notify_waiters`：前者会留下一张"许可"，
+/// 命令先到、任务后进入等待时也不会丢唤醒。
+async fn checkpoint(
+    sink: &Arc<dyn EventSink>,
+    ctrl: &TransferControl,
+    prog: &mut TransferProgress,
+) -> AppResult<()> {
+    loop {
+        if ctrl.cancel.load(Ordering::Relaxed) {
+            return Err("已取消".into());
+        }
+        if !ctrl.paused.load(Ordering::Relaxed) {
+            if prog.status == "paused" {
+                prog.status = "running".into();
+                sink.transfer(prog.clone());
+            }
+            return Ok(());
+        }
+        if prog.status != "paused" {
+            prog.status = "paused".into();
+            sink.transfer(prog.clone());
+        }
+        ctrl.notify.notified().await;
+    }
+}
+
+/// 按全局限速为本块数据预约发送时刻并等待到点；等待期间仍响应取消/暂停。
+async fn throttle(
+    sink: &Arc<dyn EventSink>,
+    ctrl: &TransferControl,
+    prog: &mut TransferProgress,
+    bytes: usize,
+) -> AppResult<()> {
+    let rate = limiter().bytes_per_sec.load(Ordering::Relaxed);
+    if rate == 0 || bytes == 0 {
+        return Ok(());
+    }
+    let deadline = {
+        let mut next = limiter().next_free.lock().await;
+        let now = Instant::now();
+        let start = match *next {
+            Some(t) if t > now => t,
+            _ => now,
+        };
+        let finish = start
+            + Duration::from_nanos(
+                u64::try_from(u128::from(bytes as u64) * 1_000_000_000 / u128::from(rate.max(1)))
+                    .unwrap_or(u64::MAX),
+            );
+        *next = Some(finish);
+        finish
+    };
+    loop {
+        checkpoint(sink, ctrl, prog).await?;
+        let now = Instant::now();
+        if now >= deadline {
+            return Ok(());
+        }
+        tokio::time::sleep((deadline - now).min(Duration::from_millis(50))).await;
+    }
 }
 
 fn perm_string(mode: Option<u32>, is_dir: bool) -> String {
@@ -741,6 +845,28 @@ fn local_resume_offset(part: &Path, total: u64) -> u64 {
     meta.len()
 }
 
+/// 目录重试 / 恢复时的跳过判断（上传侧）：目标已经完整落盘且没有未完成的临时文件。
+///
+/// 只看目标大小不看 `.part` 是不够的：上次覆盖上传可能留下了旧版本的同名同大小文件，
+/// 此时 `.part` 还在，必须继续续传并原子替换，不能当作已完成跳过。
+async fn remote_file_complete(sftp: &SftpSession, target: &str, part: &str, size: u64) -> bool {
+    let Ok(meta) = sftp.metadata(target).await else {
+        return false;
+    };
+    if meta.size != Some(size) {
+        return false;
+    }
+    matches!(sftp.try_exists(part).await, Ok(false))
+}
+
+/// 目录重试 / 恢复时的跳过判断（下载侧），规则与上传对称。
+fn local_file_complete(target: &Path, part: &Path, size: u64) -> bool {
+    if part.exists() {
+        return false;
+    }
+    std::fs::metadata(target).is_ok_and(|m| m.len() == size)
+}
+
 /// 临时文件替换目标。
 ///
 /// 优先 `posix-rename@openssh.com`：一条请求里原子覆盖。服务端不支持时
@@ -771,17 +897,12 @@ fn commit_local(part: &Path, target: &Path) -> AppResult<()> {
     std::fs::rename(part, target).map_err(|e| format!("重命名临时文件失败：{e}").into())
 }
 
-fn register(tid: &str) -> Arc<AtomicBool> {
-    let flag = Arc::new(AtomicBool::new(false));
+fn register(tid: &str, skip_completed: bool) -> Arc<TransferControl> {
+    let ctrl = Arc::new(TransferControl::new(skip_completed));
     if let Ok(mut m) = transfers().lock() {
-        m.insert(
-            tid.to_string(),
-            Transfer {
-                cancel: flag.clone(),
-            },
-        );
+        m.insert(tid.to_string(), ctrl.clone());
     }
-    flag
+    ctrl
 }
 
 fn finish(tid: &str) {
@@ -794,6 +915,20 @@ pub(crate) fn cancel(tid: &str) -> AppResult<()> {
     if let Ok(m) = transfers().lock() {
         if let Some(t) = m.get(tid) {
             t.cancel.store(true, Ordering::Relaxed);
+            t.notify.notify_one();
+            return Ok(());
+        }
+    }
+    Err("任务不存在".into())
+}
+
+/// 暂停 / 恢复。只改标志并唤醒任务，状态事件由传输循环自己的检查点发出，
+/// 避免命令层与收尾事件竞争最后一条进度。
+pub(crate) fn set_paused(tid: &str, paused: bool) -> AppResult<()> {
+    if let Ok(m) = transfers().lock() {
+        if let Some(t) = m.get(tid) {
+            t.paused.store(paused, Ordering::Relaxed);
+            t.notify.notify_one();
             return Ok(());
         }
     }
@@ -895,13 +1030,14 @@ pub(crate) fn upload(
     id: &str,
     local_paths: Vec<String>,
     remote_dir: String,
+    skip_completed: bool,
 ) -> AppResult<Vec<String>> {
     let sftp = session_of(state, id)?;
     let mut tids = Vec::new();
 
     for local in local_paths {
         let tid = uuid::Uuid::new_v4().to_string();
-        let cancel = register(&tid);
+        let ctrl = register(&tid, skip_completed);
         tids.push(tid.clone());
 
         let sftp = sftp.clone();
@@ -914,9 +1050,9 @@ pub(crate) fn upload(
             let is_dir = tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_dir());
 
             if is_dir {
-                upload_tree(&sink, &sftp, &path, &remote_dir, &name, &tid, &cancel).await;
+                upload_tree(&sink, &sftp, &path, &remote_dir, &name, &tid, &ctrl).await;
             } else {
-                upload_one(&sink, &sftp, &path, &remote_dir, &name, &tid, &cancel).await;
+                upload_one(&sink, &sftp, &path, &remote_dir, &name, &tid, &ctrl).await;
             }
             finish(&tid);
         });
@@ -932,7 +1068,7 @@ async fn upload_one(
     remote_dir: &str,
     name: &str,
     tid: &str,
-    cancel: &AtomicBool,
+    ctrl: &TransferControl,
 ) {
     let total = tokio::fs::metadata(path).await.map_or(0, |m| m.len());
     let remote = join_remote(remote_dir, name);
@@ -976,9 +1112,7 @@ async fn upload_one(
         let mut done: u64 = offset;
         let mut last = Instant::now();
         loop {
-            if cancel.load(Ordering::Relaxed) {
-                return Err("已取消".into());
-            }
+            checkpoint(sink, ctrl, &mut prog).await?;
             let n = src
                 .read(&mut buf)
                 .await
@@ -986,6 +1120,7 @@ async fn upload_one(
             if n == 0 {
                 break;
             }
+            throttle(sink, ctrl, &mut prog, n).await?;
             dst.write_all(&buf[..n])
                 .await
                 .map_err(|e| format!("写入远端失败：{e}"))?;
@@ -1014,7 +1149,7 @@ async fn upload_tree(
     remote_dir: &str,
     name: &str,
     tid: &str,
-    cancel: &AtomicBool,
+    ctrl: &TransferControl,
 ) {
     let remote = join_remote(remote_dir, name);
 
@@ -1047,11 +1182,17 @@ async fn upload_tree(
         let mut done: u64 = 0;
         let mut last = Instant::now();
         for (i, f) in tree.files.iter().enumerate() {
-            if cancel.load(Ordering::Relaxed) {
-                return Err("已取消".into());
-            }
+            checkpoint(sink, ctrl, &mut prog).await?;
             let dst_path = join_remote(&remote, &f.rel);
             let part = remote_part(&dst_path);
+            // 重试 / 恢复整目录时：已经完整落盘的文件直接跳过，进度照样累计
+            if ctrl.skip_completed && remote_file_complete(sftp, &dst_path, &part, f.size).await {
+                done += f.size;
+                prog.transferred = done;
+                prog.done_files = file_count(i + 1);
+                sink.transfer(prog.clone());
+                continue;
+            }
             let offset = remote_resume_offset(sftp, &part, f.size).await;
             if offset > 0 {
                 done += offset;
@@ -1083,9 +1224,7 @@ async fn upload_tree(
             }
 
             loop {
-                if cancel.load(Ordering::Relaxed) {
-                    return Err("已取消".into());
-                }
+                checkpoint(sink, ctrl, &mut prog).await?;
                 let n = src
                     .read(&mut buf)
                     .await
@@ -1093,6 +1232,7 @@ async fn upload_tree(
                 if n == 0 {
                     break;
                 }
+                throttle(sink, ctrl, &mut prog, n).await?;
                 dst.write_all(&buf[..n])
                     .await
                     .map_err(|e| format!("写入远端 {} 失败：{e}", f.rel))?;
@@ -1132,13 +1272,14 @@ pub(crate) fn download(
     id: &str,
     remote_paths: Vec<String>,
     local_dir: String,
+    skip_completed: bool,
 ) -> AppResult<Vec<String>> {
     let sftp = session_of(state, id)?;
     let mut tids = Vec::new();
 
     for remote in remote_paths {
         let tid = uuid::Uuid::new_v4().to_string();
-        let cancel = register(&tid);
+        let ctrl = register(&tid, skip_completed);
         tids.push(tid.clone());
 
         let sftp = sftp.clone();
@@ -1159,9 +1300,9 @@ pub(crate) fn download(
             };
 
             if is_dir {
-                download_tree(&sink, &sftp, &remote, &dest, &tid, &cancel).await;
+                download_tree(&sink, &sftp, &remote, &dest, &tid, &ctrl).await;
             } else {
-                download_one(&sink, &sftp, &remote, &dest, &tid, &cancel).await;
+                download_one(&sink, &sftp, &remote, &dest, &tid, &ctrl).await;
             }
             finish(&tid);
         });
@@ -1176,7 +1317,7 @@ async fn download_one(
     remote: &str,
     dest: &Dest<'_>,
     tid: &str,
-    cancel: &AtomicBool,
+    ctrl: &TransferControl,
 ) {
     let Dest {
         path: target,
@@ -1219,9 +1360,7 @@ async fn download_one(
         let mut done: u64 = offset;
         let mut last = Instant::now();
         loop {
-            if cancel.load(Ordering::Relaxed) {
-                return Err("已取消".into());
-            }
+            checkpoint(sink, ctrl, &mut prog).await?;
             let n = src
                 .read(&mut buf)
                 .await
@@ -1229,6 +1368,7 @@ async fn download_one(
             if n == 0 {
                 break;
             }
+            throttle(sink, ctrl, &mut prog, n).await?;
             out.write_all(&buf[..n])
                 .await
                 .map_err(|e| format!("写入本地失败：{e}"))?;
@@ -1260,7 +1400,7 @@ async fn download_tree(
     remote: &str,
     dest: &Dest<'_>,
     tid: &str,
-    cancel: &AtomicBool,
+    ctrl: &TransferControl,
 ) {
     let Dest {
         path: target, name, ..
@@ -1297,11 +1437,17 @@ async fn download_tree(
         let mut done: u64 = 0;
         let mut last = Instant::now();
         for (i, f) in tree.files.iter().enumerate() {
-            if cancel.load(Ordering::Relaxed) {
-                return Err("已取消".into());
-            }
+            checkpoint(sink, ctrl, &mut prog).await?;
             let dest_path = local_join(target, &f.rel);
             let part = local_part(&dest_path);
+            // 重试 / 恢复整目录时跳过上次已经完整落盘的文件
+            if ctrl.skip_completed && local_file_complete(&dest_path, &part, f.size) {
+                done += f.size;
+                prog.transferred = done;
+                prog.done_files = file_count(i + 1);
+                sink.transfer(prog.clone());
+                continue;
+            }
             let offset = local_resume_offset(&part, f.size);
             if offset > 0 {
                 done += offset;
@@ -1331,9 +1477,7 @@ async fn download_tree(
             };
 
             loop {
-                if cancel.load(Ordering::Relaxed) {
-                    return Err("已取消".into());
-                }
+                checkpoint(sink, ctrl, &mut prog).await?;
                 let n = src
                     .read(&mut buf)
                     .await
@@ -1341,6 +1485,7 @@ async fn download_tree(
                 if n == 0 {
                     break;
                 }
+                throttle(sink, ctrl, &mut prog, n).await?;
                 out.write_all(&buf[..n])
                     .await
                     .map_err(|e| format!("写入本地 {} 失败：{e}", f.rel))?;
@@ -1493,6 +1638,30 @@ mod tests {
         std::fs::write(&part, vec![0u8; 120]).unwrap();
         assert_eq!(local_resume_offset(&part, 100), 0);
         assert!(!part.exists());
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn local_file_complete_requires_size_match_and_no_part() {
+        let dir = std::env::temp_dir().join(format!("coreterm-skip-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("a.bin");
+        let part = local_part(&target);
+
+        // 目标还不存在：不算完成
+        assert!(!local_file_complete(&target, &part, 5));
+
+        // 大小一致且没有残留临时文件：跳过
+        std::fs::write(&target, b"hello").unwrap();
+        assert!(local_file_complete(&target, &part, 5));
+
+        // 大小不一致：不能跳过
+        assert!(!local_file_complete(&target, &part, 6));
+
+        // 同名同大小但还有 .part（上次覆盖中断）：必须继续续传，不能跳过
+        std::fs::write(&part, b"he").unwrap();
+        assert!(!local_file_complete(&target, &part, 5));
 
         std::fs::remove_dir_all(&dir).ok();
     }
