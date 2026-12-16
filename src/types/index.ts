@@ -14,7 +14,7 @@ export type UiTheme = "light" | "solarized" | "dark" | "night";
 
 export type TransferDirection = "up" | "down";
 
-export type TransferStatus = "running" | "paused" | "done" | "failed" | "interrupted";
+export type TransferStatus = "running" | "paused" | "done" | "failed" | "cancelled" | "interrupted";
 
 export interface SessionMeta {
   id: string;

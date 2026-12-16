@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { defineAsyncComponent, onMounted, onBeforeUnmount, ref } from "vue";
+import { defineAsyncComponent, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { listen } from "@tauri-apps/api/event";
 import TitleBar from "./components/TitleBar.vue";
@@ -9,8 +9,8 @@ import ToolPanel from "./components/ToolPanel.vue";
 import StatusBar from "./components/StatusBar.vue";
 import NewSessionDialog from "./components/NewSessionDialog.vue";
 import AuthPromptDialog from "./components/AuthPromptDialog.vue";
-// ForwardDialog 同时被 ToolPanel 静态引入，拆不出去，保持同步引入（避免重复打进两份）
-import ForwardDialog from "./components/sftp/ForwardDialog.vue";
+// 转发面板本身就在工具面板的按需页签里，App 侧也走异步组件，避免把 28 KB 静态打进主包
+const ForwardDialog = defineAsyncComponent(() => import("./components/sftp/ForwardDialog.vue"));
 
 // 低频、体积大的弹窗走异步组件：拆出主包，首次打开时才加载对应分片。
 // 新建会话（Ctrl+T）与 OTP / 2FA 弹窗要求零延迟，保持同步引入。
@@ -34,6 +34,7 @@ import {
   jumpTab,
   pruneSessionLogs,
   setTransferLimit,
+  autoResumeTransfers,
 } from "./store";
 import { pushLog } from "./stores/eventlog";
 import type { AppNotice, AuthPrompt } from "./types";
@@ -110,6 +111,16 @@ onMounted(async () => {
   initTransferEvents();
   // 把上次保存的限速下发给后端（限速值是全局的，重启后也要继续生效）
   void setTransferLimit(store.ui.transferLimit);
+  // 工作区自动重连的会话陆续上线后，自动续传上次中断且已连上原会话的任务
+  watch(
+    () =>
+      Object.values(store.conns)
+        .map((c) => c.sessionId)
+        .join("|"),
+    () => {
+      autoResumeTransfers();
+    }
+  );
   initLogTailEvents();
   // 1280 以下默认收起工具面板：三列会挤到终端放不下一行命令。
   // 用 Ctrl+J 或左侧导航随时能唤回来，所以不持久化这个判断。

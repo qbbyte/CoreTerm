@@ -10,6 +10,7 @@ import {
   canRetryTransfer,
   pauseTransfer,
   resumePausedTransfer,
+  resumeAllTransfers,
   retryTransfer,
   transferBlockedReason,
 } from "../store";
@@ -28,6 +29,7 @@ const list = computed(() => {
       (t) =>
         t.status === "running" ||
         t.status === "paused" ||
+        t.status === "cancelled" ||
         t.status === "interrupted" ||
         t.status === "failed"
     );
@@ -39,6 +41,9 @@ const list = computed(() => {
 const runningCount = computed(() => store.transfers.filter((t) => t.status === "running").length);
 const cancelableCount = computed(
   () => store.transfers.filter((t) => t.status === "running" || t.status === "paused").length
+);
+const resumableCount = computed(
+  () => store.transfers.filter((t) => canRetryTransfer(t.id) && !transferBlockedReason(t.id)).length
 );
 
 function cancelAll() {
@@ -54,7 +59,9 @@ function retryTitle(id: string): string {
   const t = store.transfers.find((x) => x.id === id);
   return t?.status === "interrupted"
     ? "继续传输（已完成的文件会跳过）"
-    : "重新传输（单文件从断点续传，目录跳过已完成文件）";
+    : t?.status === "cancelled"
+      ? "重新传输（已完成的文件会跳过）"
+      : "重新传输（单文件从断点续传，目录跳过已完成文件）";
 }
 </script>
 
@@ -77,6 +84,7 @@ function retryTitle(id: string): string {
         </button>
       </div>
       <span class="grow"></span>
+      <button class="link" :disabled="!resumableCount" @click="resumeAllTransfers">全部继续</button>
       <button class="link" :disabled="!cancelableCount" @click="cancelAll">全部取消</button>
       <button class="link" :disabled="!store.transfers.length" @click="clearFinished">
         清空已完成
@@ -106,6 +114,7 @@ function retryTitle(id: string): string {
             <span v-else-if="t.status === 'failed'" class="tag tag-danger" :title="t.error"
               >失败</span
             >
+            <span v-else-if="t.status === 'cancelled'" class="tag tag-muted">已取消</span>
             <span
               v-else-if="t.status === 'interrupted'"
               class="tag tag-warn"
@@ -164,6 +173,7 @@ function retryTitle(id: string): string {
               :class="{
                 'bar-done': t.status === 'done',
                 'bar-fail': t.status === 'failed' || t.status === 'interrupted',
+                'bar-cancelled': t.status === 'cancelled',
                 'bar-paused': t.status === 'paused',
               }"
               :style="{ width: pctOf(t) + '%' }"
@@ -343,6 +353,10 @@ function retryTitle(id: string): string {
   color: var(--c-warning);
   background: var(--c-warning-soft);
 }
+.tag-muted {
+  color: var(--c-text-secondary);
+  background: var(--c-bg-sunken);
+}
 .bar {
   position: absolute;
   left: var(--pad-row-x);
@@ -367,6 +381,9 @@ function retryTitle(id: string): string {
 }
 .bar-paused {
   background: var(--c-warning);
+}
+.bar-cancelled {
+  background: var(--c-text-secondary);
 }
 
 .empty {

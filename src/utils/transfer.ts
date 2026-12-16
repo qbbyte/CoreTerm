@@ -26,14 +26,15 @@ export function pctOf(t: PctInput): number {
 export function labelOf(status: string): string {
   if (status === "done") return "完成";
   if (status === "failed") return "失败";
+  if (status === "cancelled") return "已取消";
   if (status === "paused") return "已暂停";
   if (status === "interrupted") return "已中断";
   return "";
 }
 
-/** 只有失败或上次退出中断、且手里有原始路径信息的任务才显示重试 / 继续 */
+/** 失败、用户取消或上次退出中断，且手里有原始路径信息的任务才显示重试 / 继续 */
 export function canRetryTask(status: string, hasInfo: boolean): boolean {
-  return hasInfo && (status === "failed" || status === "interrupted");
+  return hasInfo && (status === "failed" || status === "cancelled" || status === "interrupted");
 }
 
 /**

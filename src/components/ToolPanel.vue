@@ -8,7 +8,7 @@
  * 面板拖窄到一行塞不下规则时，页签右上角可以再把它浮成独立窗口。
  */
 
-import { computed, markRaw } from "vue";
+import { computed, defineAsyncComponent, markRaw } from "vue";
 import {
   ArrowDownUp,
   ArrowRightLeft,
@@ -21,13 +21,14 @@ import {
 } from "lucide-vue-next";
 
 import { store } from "../store";
-import PortPanel from "./ports/PortPanel.vue";
-import ForwardDialog from "./sftp/ForwardDialog.vue";
 import SftpPane from "./SftpPane.vue";
-import SysPanel from "./sys/SysPanel.vue";
-import TransferDrawer from "./TransferDrawer.vue";
-import LogPanel from "./logs/LogPanel.vue";
-import ServerLogPanel from "./logs/ServerLogPanel.vue";
+// 非默认页签按需加载：默认只打进「文件」页，其余页签首次切入时才拉分片
+const PortPanel = defineAsyncComponent(() => import("./ports/PortPanel.vue"));
+const ForwardDialog = defineAsyncComponent(() => import("./sftp/ForwardDialog.vue"));
+const SysPanel = defineAsyncComponent(() => import("./sys/SysPanel.vue"));
+const TransferDrawer = defineAsyncComponent(() => import("./TransferDrawer.vue"));
+const LogPanel = defineAsyncComponent(() => import("./logs/LogPanel.vue"));
+const ServerLogPanel = defineAsyncComponent(() => import("./logs/ServerLogPanel.vue"));
 
 const tab = computed(() => store.ui.toolTab);
 

@@ -26,6 +26,9 @@ pub const TRANSFER_CHUNK: usize = 64 * 1024;
 /// 传输进度事件的最小发送间隔，避免每块都触发一次前端重渲染。
 pub const TRANSFER_TICK: Duration = Duration::from_millis(120);
 
+/// 每条 SSH 连接同时传输的任务数上限，避免大文件并发把终端与目录浏览挤卡。
+pub const TRANSFER_CONCURRENCY: usize = 3;
+
 /// 文本预览单次读取的块大小。前端按块累加，滚到底部再要下一块，
 /// 因此再大的日志也能读完，而单次 IPC 不会超过这个量。
 pub const PREVIEW_CHUNK_BYTES: usize = 256 * 1024;

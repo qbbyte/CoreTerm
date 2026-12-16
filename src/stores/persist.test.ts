@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { readWorkspace } from "./persist";
+import { readTransfers, readWorkspace } from "./persist";
 
 /** node 环境没有 localStorage，用最小实现顶一下：测试只关心解析与校验 */
 function stubStorage(entries: Record<string, string>) {
@@ -64,5 +64,65 @@ describe("readWorkspace", () => {
       [KEY]: JSON.stringify({ tabs: [], activeTab: "", splits: {}, workView: "外星页" }),
     });
     expect(readWorkspace()?.workView).toBe("terminal");
+  });
+});
+
+describe("readTransfers", () => {
+  const TKEY = "coreterm.transfers";
+  beforeEach(() => stubStorage({}));
+  afterEach(() => {
+    Reflect.deleteProperty(globalThis, "localStorage");
+  });
+
+  it("保留已取消状态，运行中 / 暂停转成已中断", () => {
+    stubStorage({
+      [TKEY]: JSON.stringify([
+        {
+          id: "a",
+          name: "a.txt",
+          dir: "up",
+          target: "/tmp",
+          size: 10,
+          transferred: 3,
+          files: 1,
+          doneFiles: 0,
+          speed: 0,
+          status: "cancelled",
+        },
+        {
+          id: "b",
+          name: "b.txt",
+          dir: "down",
+          target: "/home",
+          size: 20,
+          transferred: 0,
+          files: 1,
+          doneFiles: 0,
+          speed: 0,
+          status: "running",
+        },
+        {
+          id: "c",
+          name: "c.txt",
+          dir: "down",
+          target: "/home",
+          size: 20,
+          transferred: 0,
+          files: 1,
+          doneFiles: 0,
+          speed: 0,
+          status: "paused",
+        },
+        { id: "bad", status: "failed" },
+      ]),
+    });
+    const list = readTransfers();
+    expect(list.map((t) => [t.id, t.status])).toEqual([
+      ["a", "cancelled"],
+      ["b", "interrupted"],
+      ["c", "interrupted"],
+    ]);
+    // 速度不落盘，读回来一律是 0
+    expect(list.every((t) => t.speed === 0)).toBe(true);
   });
 });

@@ -101,6 +101,7 @@ export function readTransfers(): TransferTask[] {
         status !== "paused" &&
         status !== "done" &&
         status !== "failed" &&
+        status !== "cancelled" &&
         status !== "interrupted"
       ) {
         continue;

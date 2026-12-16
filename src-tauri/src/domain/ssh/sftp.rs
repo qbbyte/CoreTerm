@@ -1,13 +1,11 @@
 //! SFTP 子系统：与终端复用同一条 SSH 连接（同一次认证、同一个 transport），
 //! 只是在这条连接上再开一个 subsystem 通道。
 
-use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Instant;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use encoding_rs::Encoding;
@@ -16,13 +14,17 @@ use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::OpenFlags;
 use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
-use tokio::sync::Notify;
 
 use super::ClientHandler;
 use super::SshState;
 use crate::config::{PREVIEW_CHUNK_BYTES, PREVIEW_SNIFF_BYTES, TRANSFER_CHUNK, TRANSFER_TICK};
 use crate::error::{AppError, AppResult};
 use crate::events::{EventSink, TransferProgress};
+
+mod transfer_control;
+
+pub(crate) use transfer_control::{cancel, set_limit, set_paused};
+use transfer_control::{checkpoint, finish, register, throttle, TransferControl, CANCELED_ERR};
 
 /// 每个会话的 SFTP 通道状态，连接时即确定
 #[derive(Clone)]
@@ -84,118 +86,6 @@ pub struct FileChunk {
     encoding: String,
     /// 原始字节的 base64
     bytes: String,
-}
-
-/// 单个传输任务的控制块：取消与暂停都靠原子标志，`Notify` 用来叫醒
-/// 正阻塞在暂停等待里的任务（恢复、取消都必须唤醒，否则暂停中的任务退不出去）。
-struct TransferControl {
-    cancel: AtomicBool,
-    paused: AtomicBool,
-    notify: Notify,
-    /// 整目录重试 / 恢复时是否跳过已完整落盘的文件
-    skip_completed: bool,
-}
-
-impl TransferControl {
-    fn new(skip_completed: bool) -> Self {
-        Self {
-            cancel: AtomicBool::new(false),
-            paused: AtomicBool::new(false),
-            notify: Notify::new(),
-            skip_completed,
-        }
-    }
-}
-
-fn transfers() -> &'static Mutex<HashMap<String, Arc<TransferControl>>> {
-    static T: OnceLock<Mutex<HashMap<String, Arc<TransferControl>>>> = OnceLock::new();
-    T.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// 全局限速器：所有传输任务共享同一条时间线，保证是总带宽上限而不是每个任务各限一份。
-/// 0 表示不限速。等待时按 50 ms 切片，取消 / 暂停都能及时响应。
-struct RateLimiter {
-    bytes_per_sec: AtomicU64,
-    /// 下一块数据最早可以发出的时刻
-    next_free: tokio::sync::Mutex<Option<Instant>>,
-}
-
-fn limiter() -> &'static RateLimiter {
-    static L: OnceLock<RateLimiter> = OnceLock::new();
-    L.get_or_init(|| RateLimiter {
-        bytes_per_sec: AtomicU64::new(0),
-        next_free: tokio::sync::Mutex::new(None),
-    })
-}
-
-pub(crate) fn set_limit(bytes_per_sec: u64) {
-    limiter()
-        .bytes_per_sec
-        .store(bytes_per_sec, Ordering::Relaxed);
-}
-
-/// 传输循环的检查点：处理取消；暂停时上报一次 `paused` 并阻塞等待恢复。
-///
-/// 用 `notify_one` 而不是 `notify_waiters`：前者会留下一张"许可"，
-/// 命令先到、任务后进入等待时也不会丢唤醒。
-async fn checkpoint(
-    sink: &Arc<dyn EventSink>,
-    ctrl: &TransferControl,
-    prog: &mut TransferProgress,
-) -> AppResult<()> {
-    loop {
-        if ctrl.cancel.load(Ordering::Relaxed) {
-            return Err("已取消".into());
-        }
-        if !ctrl.paused.load(Ordering::Relaxed) {
-            if prog.status == "paused" {
-                prog.status = "running".into();
-                sink.transfer(prog.clone());
-            }
-            return Ok(());
-        }
-        if prog.status != "paused" {
-            prog.status = "paused".into();
-            sink.transfer(prog.clone());
-        }
-        ctrl.notify.notified().await;
-    }
-}
-
-/// 按全局限速为本块数据预约发送时刻并等待到点；等待期间仍响应取消/暂停。
-async fn throttle(
-    sink: &Arc<dyn EventSink>,
-    ctrl: &TransferControl,
-    prog: &mut TransferProgress,
-    bytes: usize,
-) -> AppResult<()> {
-    let rate = limiter().bytes_per_sec.load(Ordering::Relaxed);
-    if rate == 0 || bytes == 0 {
-        return Ok(());
-    }
-    let deadline = {
-        let mut next = limiter().next_free.lock().await;
-        let now = Instant::now();
-        let start = match *next {
-            Some(t) if t > now => t,
-            _ => now,
-        };
-        let finish = start
-            + Duration::from_nanos(
-                u64::try_from(u128::from(bytes as u64) * 1_000_000_000 / u128::from(rate.max(1)))
-                    .unwrap_or(u64::MAX),
-            );
-        *next = Some(finish);
-        finish
-    };
-    loop {
-        checkpoint(sink, ctrl, prog).await?;
-        let now = Instant::now();
-        if now >= deadline {
-            return Ok(());
-        }
-        tokio::time::sleep((deadline - now).min(Duration::from_millis(50))).await;
-    }
 }
 
 fn perm_string(mode: Option<u32>, is_dir: bool) -> String {
@@ -897,44 +787,6 @@ fn commit_local(part: &Path, target: &Path) -> AppResult<()> {
     std::fs::rename(part, target).map_err(|e| format!("重命名临时文件失败：{e}").into())
 }
 
-fn register(tid: &str, skip_completed: bool) -> Arc<TransferControl> {
-    let ctrl = Arc::new(TransferControl::new(skip_completed));
-    if let Ok(mut m) = transfers().lock() {
-        m.insert(tid.to_string(), ctrl.clone());
-    }
-    ctrl
-}
-
-fn finish(tid: &str) {
-    if let Ok(mut m) = transfers().lock() {
-        m.remove(tid);
-    }
-}
-
-pub(crate) fn cancel(tid: &str) -> AppResult<()> {
-    if let Ok(m) = transfers().lock() {
-        if let Some(t) = m.get(tid) {
-            t.cancel.store(true, Ordering::Relaxed);
-            t.notify.notify_one();
-            return Ok(());
-        }
-    }
-    Err("任务不存在".into())
-}
-
-/// 暂停 / 恢复。只改标志并唤醒任务，状态事件由传输循环自己的检查点发出，
-/// 避免命令层与收尾事件竞争最后一条进度。
-pub(crate) fn set_paused(tid: &str, paused: bool) -> AppResult<()> {
-    if let Ok(m) = transfers().lock() {
-        if let Some(t) = m.get(tid) {
-            t.paused.store(paused, Ordering::Relaxed);
-            t.notify.notify_one();
-            return Ok(());
-        }
-    }
-    Err("任务不存在".into())
-}
-
 /// 上传前探测远端是否已有同名条目，避免静默覆盖。
 pub(crate) async fn check_conflict(
     state: &SshState,
@@ -961,6 +813,11 @@ fn report(sink: &Arc<dyn EventSink>, prog: TransferProgress, result: &AppResult<
             transferred: prog.size,
             done_files: prog.files,
             status: "done".into(),
+            ..prog
+        }),
+        Err(e) if e.to_string() == CANCELED_ERR => sink.transfer(TransferProgress {
+            status: "cancelled".into(),
+            error: None,
             ..prog
         }),
         Err(e) => sink.transfer(TransferProgress {
@@ -1037,7 +894,7 @@ pub(crate) fn upload(
 
     for local in local_paths {
         let tid = uuid::Uuid::new_v4().to_string();
-        let ctrl = register(&tid, skip_completed);
+        let ctrl = register(&tid, id, skip_completed);
         tids.push(tid.clone());
 
         let sftp = sftp.clone();
@@ -1077,6 +934,8 @@ async fn upload_one(
     sink.transfer(prog.clone());
 
     let result: AppResult<()> = async {
+        // 先排队拿并发槽；取消 / 暂停在排队期间同样生效
+        checkpoint(sink, ctrl, &mut prog).await?;
         // 上一轮中断时留下的临时文件决定从哪继续；用户看到的是"接着传"而不是从 0
         let offset = remote_resume_offset(sftp, &part, total).await;
         if offset > 0 {
@@ -1172,6 +1031,8 @@ async fn upload_tree(
     sink.transfer(prog.clone());
 
     let result: AppResult<()> = async {
+        // 先排队拿并发槽，再开始建目录 / 传文件
+        checkpoint(sink, ctrl, &mut prog).await?;
         // 先把目录骨架建好，空目录才能原样保留
         ensure_dir(sftp, &remote).await?;
         for d in &tree.dirs {
@@ -1279,7 +1140,7 @@ pub(crate) fn download(
 
     for remote in remote_paths {
         let tid = uuid::Uuid::new_v4().to_string();
-        let ctrl = register(&tid, skip_completed);
+        let ctrl = register(&tid, id, skip_completed);
         tids.push(tid.clone());
 
         let sftp = sftp.clone();
@@ -1328,6 +1189,8 @@ async fn download_one(
     sink.transfer(prog.clone());
 
     let result: AppResult<()> = async {
+        // 先排队拿并发槽；取消 / 暂停在排队期间同样生效
+        checkpoint(sink, ctrl, &mut prog).await?;
         let part = local_part(target);
         let offset = local_resume_offset(&part, size);
         if offset > 0 {
@@ -1424,6 +1287,8 @@ async fn download_tree(
     sink.transfer(prog.clone());
 
     let result: AppResult<()> = async {
+        // 先排队拿并发槽，再建本地目录 / 下载文件
+        checkpoint(sink, ctrl, &mut prog).await?;
         tokio::fs::create_dir_all(target)
             .await
             .map_err(|e| format!("创建本地目录 {} 失败：{e}", target.display()))?;

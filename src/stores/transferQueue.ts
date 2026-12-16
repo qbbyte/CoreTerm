@@ -191,6 +191,9 @@ export function transferBlockedReason(tid: string): string {
   return "";
 }
 
+/** 正在发起重试的 tid，防止启动恢复监听重复触发同一条任务 */
+const retryingIds = new Set<string>();
+
 /**
  * 重试失败任务 / 继续上次退出时中断的任务。
  *
@@ -199,6 +202,7 @@ export function transferBlockedReason(tid: string): string {
  * 新任务沿用原队列位置与元数据，新 tid 替换旧 tid。
  */
 export async function retryTransfer(tid: string): Promise<boolean> {
+  if (retryingIds.has(tid)) return false;
   const old = store.transfers.find((x) => x.id === tid);
   if (!old || !canRetryTransfer(tid)) return false;
   const reason = transferBlockedReason(tid);
@@ -208,6 +212,7 @@ export async function retryTransfer(tid: string): Promise<boolean> {
   }
   const backendId = sessionBackendId(old.sessionId ?? "");
   const source = old.source ?? "";
+  retryingIds.add(tid);
   try {
     const tids =
       old.dir === "up"
@@ -225,7 +230,10 @@ export async function retryTransfer(tid: string): Promise<boolean> {
           name: old.name,
           dir: old.dir,
           target: old.target,
-          status: early.status === "done" || early.status === "failed" ? early.status : "running",
+          status:
+            early.status === "done" || early.status === "failed" || early.status === "cancelled"
+              ? early.status
+              : "running",
           error: early.status === "failed" ? early.error : undefined,
         }
       : {
@@ -246,5 +254,35 @@ export async function retryTransfer(tid: string): Promise<boolean> {
     const msg = errText(e, "无法发起重试");
     pushLog("error", "传输", `重试失败：${msg}`);
     return false;
+  } finally {
+    retryingIds.delete(tid);
   }
+}
+
+/** 手动「全部继续」：把当前能恢复的失败 / 取消 / 中断任务依次重新发起 */
+export async function resumeAllTransfers(): Promise<number> {
+  const candidates = store.transfers.filter(
+    (t) => canRetryTask(t.status, !!t.source) && !transferBlockedReason(t.id)
+  );
+  let resumed = 0;
+  for (const t of candidates) {
+    if (await retryTransfer(t.id)) resumed += 1;
+  }
+  return resumed;
+}
+
+/**
+ * 启动自动恢复：工作区恢复把能自认证的会话重新连上后，自动续传上次未完成的任务。
+ * 只处理 interrupted；连接由 App 监听 store.conns 变化时触发。
+ */
+export function autoResumeTransfers(): number {
+  let started = 0;
+  for (const t of [...store.transfers]) {
+    if (t.status !== "interrupted" || !t.source) continue;
+    if (transferBlockedReason(t.id)) continue;
+    if (retryingIds.has(t.id)) continue;
+    void retryTransfer(t.id);
+    started += 1;
+  }
+  return started;
 }

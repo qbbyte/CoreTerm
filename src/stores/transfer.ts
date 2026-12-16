@@ -45,6 +45,8 @@ export async function initTransferEvents() {
         pushLog("info", "传输", `完成 ${task.name}`);
       } else if (p.status === "failed") {
         pushLog("error", "传输", `失败 ${task.name}${task.error ? ` · ${task.error}` : ""}`);
+      } else if (p.status === "cancelled") {
+        pushLog("info", "传输", `已取消 ${task.name}`);
       }
     });
   } catch {
