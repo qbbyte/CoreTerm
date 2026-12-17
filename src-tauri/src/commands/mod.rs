@@ -10,6 +10,7 @@
 //! 领域层不认识 Tauri，`AppHandle` 只出现在命令层与 `adapters` 里。
 
 pub mod batch;
+pub mod checkup;
 pub mod credential;
 pub mod desktop;
 pub mod firewall;

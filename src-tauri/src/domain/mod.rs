@@ -3,6 +3,7 @@
 //! 这一层不认识 Tauri：外部世界只通过 `crate::events::EventSink` 端口与它交互，
 //! 因此可以脱离应用运行时单独编译与测试。
 
+pub mod checkup;
 pub mod creds;
 pub mod firewall;
 pub mod localfs;

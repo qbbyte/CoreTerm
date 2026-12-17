@@ -54,6 +54,7 @@ pub fn run() {
             commands::logtail::log_tail_stop,
             commands::ports::port_list,
             commands::firewall::firewall_status,
+            commands::checkup::checkup_scan,
             commands::host::known_hosts_path,
             commands::host::forget_host,
             commands::key::ssh_key_list,

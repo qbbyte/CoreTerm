@@ -120,3 +120,6 @@ pub const SSH_KEYS_DIR: &str = "keys";
 
 /// 系统凭据库里使用的服务名。
 pub const CRED_SERVICE: &str = "CoreTerm";
+
+/// 体检：一条命令采四项，`systemctl --failed` 在服务多的机器上会慢一点
+pub const CHECKUP_TIMEOUT: Duration = Duration::from_secs(8);

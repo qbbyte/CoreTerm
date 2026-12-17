@@ -242,6 +242,23 @@ export interface ConnectResult {
   log_path?: string | null;
 }
 
+/** 体检里的一项：`level` 只用 ok / warn / bad / unknown 四值 */
+export interface CheckItem {
+  id: string;
+  level: "ok" | "warn" | "bad" | "unknown";
+  title: string;
+  detail: string;
+  /** 出问题时怎么办；正常时为空串 */
+  hint: string;
+}
+
+export interface Checkup {
+  items: CheckItem[];
+  /** warn + bad 的条数 */
+  issues: number;
+  note: string;
+}
+
 export interface RemoteEntry {
   name: string;
   path: string;

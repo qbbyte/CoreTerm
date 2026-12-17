@@ -34,6 +34,7 @@ export * from "./logtail";
 export * from "./ports";
 export * from "./firewall";
 export * from "./sudo";
+export * from "./checkup";
 export * from "./transfer";
 export * from "./transferQueue";
 export * from "./credential";
@@ -44,6 +45,8 @@ export * from "./cmdDict";
 export * from "./batch";
 
 export type {
+  CheckItem,
+  Checkup,
   ConnStatus,
   DiskStat,
   FirewallRule,
