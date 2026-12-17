@@ -39,6 +39,7 @@ export * from "./transferQueue";
 export * from "./credential";
 export * from "./format";
 export * from "./history";
+export * from "./worksets";
 export * from "./cmdDict";
 export * from "./batch";
 

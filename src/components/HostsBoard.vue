@@ -24,6 +24,7 @@ import {
   ChevronUp,
   ChevronDown,
   FolderPlus,
+  Layers,
   Terminal,
   X,
   Zap,
@@ -32,6 +33,7 @@ import {
 import OsIcon from "./common/OsIcon.vue";
 import ConfirmDialog from "./common/ConfirmDialog.vue";
 import LocalTermDialog from "./LocalTermDialog.vue";
+import WorksetsDialog from "./WorksetsDialog.vue";
 import { brandTint, hasBrandGlyph } from "./common/osBadge";
 import { useVariableList } from "../composables/useVariableList";
 import { useHostDrag } from "../composables/useHostDrag";
@@ -368,6 +370,8 @@ function createNew() {
 
 /** 本地终端选择器：列表由后端探测，选中即开标签 */
 const localOpen = ref(false);
+/** 工作集：把常一起看的几台存成一条，点一下摆出标签 */
+const worksetsOpen = ref(false);
 
 function edit(s: SessionMeta) {
   store.ui.editing = { ...s };
@@ -435,6 +439,10 @@ async function probeNow(s: SessionMeta) {
       <button class="btn-line" @click="localOpen = true">
         <Terminal :size="13" :stroke-width="1.5" />
         本地终端
+      </button>
+      <button class="btn-line" title="把常一起看的几台存成一条" @click="worksetsOpen = true">
+        <Layers :size="13" :stroke-width="1.5" />
+        工作集
       </button>
       <button class="btn-line" @click="store.ui.sshImportOpen = true">
         <FileDown :size="13" :stroke-width="1.5" />
@@ -709,6 +717,9 @@ async function probeNow(s: SessionMeta) {
 
     <!-- 本地终端：不写会话表，选一个 shell 就开标签 -->
     <LocalTermDialog :open="localOpen" @close="localOpen = false" />
+
+    <!-- 工作集：常一起看的几台，一次摆出标签 -->
+    <WorksetsDialog :open="worksetsOpen" @close="worksetsOpen = false" />
 
     <!-- 指针拖拽的跟手标签；pointer-events 关掉才能反查到下面的投放目标 -->
     <div

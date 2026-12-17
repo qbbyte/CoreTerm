@@ -731,8 +731,52 @@ export function writeSnippets(list: Snippet[]) {
   }
 }
 
-// ---------------------------------------------------------------- 命令历史
+// ---------------------------------------------------------------- 工作集
 
+const KEY_WORKSETS = "coreterm.worksets";
+/** 一个工作集最多收多少台：再多一次开一堆标签，机器也扛不住 */
+export const WORKSET_MAX = 40;
+
+export interface Workset {
+  id: string;
+  name: string;
+  /** 会话 id（`SessionMeta.id`），不是主机地址：同一台机器可以存成多条会话 */
+  sessionIds: string[];
+}
+
+/**
+ * 读工作集。逐条校验字段 —— 这个 key 也在 localStorage 里，用户能手改。
+ * 空 id / 空名字 / 空成员一律丢：它们只会让列表里出现点不动的行。
+ */
+export function readWorksets(): Workset[] {
+  try {
+    const raw = localStorage.getItem(KEY_WORKSETS);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((item): Workset[] => {
+      if (typeof item !== "object" || item === null) return [];
+      const { id, name, sessionIds } = item as Partial<Workset>;
+      if (typeof id !== "string" || !id || typeof name !== "string" || !name) return [];
+      if (!Array.isArray(sessionIds)) return [];
+      const ids = sessionIds.filter((v): v is string => typeof v === "string" && v !== "");
+      if (!ids.length) return [];
+      return [{ id, name, sessionIds: [...new Set(ids)].slice(0, WORKSET_MAX) }];
+    });
+  } catch {
+    return [];
+  }
+}
+
+export function writeWorksets(list: Workset[]) {
+  try {
+    localStorage.setItem(KEY_WORKSETS, JSON.stringify(list));
+  } catch {
+    // 忽略
+  }
+}
+
+// ---------------------------------------------------------------- 命令历史
 const KEY_HISTORY = "coreterm.cmdHistory";
 /** 只留最近这么多条；再多既占地方也没人往下翻 */
 export const HISTORY_LIMIT = 200;
