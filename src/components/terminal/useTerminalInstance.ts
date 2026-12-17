@@ -7,6 +7,7 @@
 
 import type { Ref, ShallowRef } from "vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, watch } from "vue";
+import type { ILink, ILinkProvider, Terminal as TermType } from "@xterm/xterm";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -22,10 +23,13 @@ import {
   cycleTab,
   focusSessionSearch,
   jumpTab,
+  quickConnect,
   recordCommand,
+  revealRemotePath,
   setTermTheme,
   store,
 } from "../../store";
+import { scanLinks, type TermLink } from "../../utils/terminalLinks";
 
 /** 深色终端：深灰底而非纯黑，降低眩光；暖白前景避免冷白发刺 */
 const DARK_THEME = {
@@ -124,6 +128,49 @@ export function useTerminalInstance(opts: {
     setTermTheme(isDark.value ? "light" : "dark");
   }
 
+  /**
+   * 把一行里的远端路径 / ssh 命令变成可点的链接。
+   *
+   * 本地标签没有远端，路径类链接直接不认（点了也没地方去）；`ssh` 命令照样认 ——
+   * 在本地 shell 里粘贴一条 ssh 命令再点一下就连上，是这条功能最顺手的用法。
+   */
+  function makeLinkProvider(term: TermType): ILinkProvider {
+    return {
+      provideLinks(y, callback) {
+        const line = term.buffer.active.getLine(y - 1)?.translateToString(true) ?? "";
+        const remote = Boolean(opts.getSessionId());
+        const links = scanLinks(line).filter((l) => l.kind === "ssh" || remote);
+        if (!links.length) {
+          callback(undefined);
+          return;
+        }
+        callback(links.map((l) => toLink(l, y)));
+      },
+    };
+  }
+
+  function toLink(l: TermLink, y: number): ILink {
+    return {
+      // xterm 的列是 1 基、end 含；scanLinks 的 end 是开区间
+      range: { start: { x: l.start + 1, y }, end: { x: l.end, y } },
+      text: l.text,
+      decorations: { pointerCursor: true, underline: true },
+      activate: () => void activateLink(l),
+    };
+  }
+
+  async function activateLink(l: TermLink) {
+    if (l.kind === "ssh") {
+      const target = `${l.user ? `${l.user}@` : ""}${l.host}${l.port ? `:${l.port}` : ""}`;
+      const res = await quickConnect(target);
+      if (!res.ok) opts.onError(res.error ?? `没能把 ${l.text} 解析成地址`);
+      return;
+    }
+    const r = await revealRemotePath(l.path);
+    if (r === "nosftp") opts.onError("SFTP 通道没开（本地标签或还没连上），路径没法定位");
+    else if (r === "missing") opts.onError(`远端没有 ${l.path}`);
+  }
+
   function initTerm() {
     if (!hostRef.value) return;
     const term = new Terminal({
@@ -165,6 +212,10 @@ export function useTerminalInstance(opts: {
 
     const search = new SearchAddon();
     term.loadAddon(search);
+
+    // 远端路径与 ssh 命令可点：路径在左列 SFTP 里定位，ssh 命令直接开新标签。
+    // URL 仍归 WebLinksAddon，这里不重复认（识别规则见 utils/terminalLinks.ts）。
+    term.registerLinkProvider(makeLinkProvider(term));
 
     term.open(hostRef.value);
     fit.fit();

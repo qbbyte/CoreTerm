@@ -127,6 +127,40 @@ export function refreshDir() {
   if (store.sftp.remotePath) return listDir(store.sftp.remotePath);
 }
 
+/**
+ * 在左列 SFTP 里定位一个远端绝对路径：切到它的父目录并选中它；目录就直接进去。
+ *
+ * 终端里点路径走这里。三种「没做到」如实返回给调用方，由它决定怎么提示：
+ * - `nosftp`：本地标签或 SFTP 通道没起来，没有远端可定位；
+ * - `missing`：列出来了但没这个条目（权限、软链、刚好被删）；
+ * - `dir`：是个目录，已经进去（不是失败，只是没有"选中某一行"）。
+ */
+export async function revealRemotePath(path: string): Promise<"ok" | "dir" | "missing" | "nosftp"> {
+  const id = store.conn.sessionId;
+  if (!id) return "nosftp";
+  if (store.sftp.status === "idle") await syncSftp();
+  if (store.sftp.status !== "ready") return "nosftp";
+
+  const clean = path.replace(/\/+$/, "") || "/";
+  if (clean === "/") {
+    await listDir("/");
+    return "dir";
+  }
+  const cut = clean.lastIndexOf("/");
+  const dir = cut <= 0 ? "/" : clean.slice(0, cut);
+  const name = clean.slice(cut + 1);
+
+  await listDir(dir);
+  const hit = store.sftp.entries.find((e) => e.name === name);
+  if (!hit) return "missing";
+  if (hit.dir) {
+    await listDir(hit.path);
+    return "dir";
+  }
+  store.sftp.selected = [hit.path];
+  return "ok";
+}
+
 // ---------------------------------------------------------------- 预览
 
 /** 预览请求序号：关闭弹层或改看别的文件后，迟到的响应直接丢弃 */

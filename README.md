@@ -62,6 +62,7 @@ MobaXterm 功能全但只跑在 Windows 且体积大，Tabby 是 Electron，Fina
 - **快捷命令 + 最近历史**：常用命令存一条，点一下插到提示符（不自动回车）；历史按时间倒序，行首带空格的命令不记。
 - **拖拽插入路径**：文件拖到终端画布，松手把本地绝对路径以 POSIX 单引号转义后粘到当前命令后。
 - 输出里的 URL 可单击，用系统默认浏览器打开；回滚缓冲可导出成纯文本 `.log`。
+- **输出里的远端路径与 ssh 命令也可点**：`/var/log/nginx/error.log`、`/etc/nginx/nginx.conf:42` 点一下在左列 SFTP 里定位（是目录就直接进去，没有这个条目会明说）；`ssh ops@bastion -p 2222`、`ssh root@10.0.0.9` 点一下按「快速连接」开一个标签。本地标签只认 ssh 命令（没有远端可定位）。裸的 `user@host` 刻意不认 —— 它和邮箱地址无法区分，认错就会把 `zhang@example.com` 当成一台机器去连。识别规则是纯函数 `utils/terminalLinks.ts`，URL 仍归原来的 Web 链接规则（只放行 http/https）。
 
 ### 本地终端
 
