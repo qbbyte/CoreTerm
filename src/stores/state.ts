@@ -255,7 +255,8 @@ export const store = reactive({
     /** 左列（会话树 + 文件区）是否展开。窄窗同样退化成左侧浮层 */
     treeOpen: true,
     /** 工具面板当前页签：监控 / 转发 / 服务日志 / 传输 / 网络 / 日志 */
-    toolTab: "sys" as "sys" | "checkup" | "forward" | "svclog" | "transfer" | "ports" | "log",
+    toolTab: "sys" as
+      "sys" | "checkup" | "docker" | "forward" | "svclog" | "transfer" | "ports" | "log",
     /**
      * 工作区当前显示什么：终端标签页，还是主机库。
      * 会话列表不再常驻一列，切会话改走「主机库」这个页面。

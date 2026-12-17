@@ -123,3 +123,6 @@ pub const CRED_SERVICE: &str = "CoreTerm";
 
 /// 体检：一条命令采四项，`systemctl --failed` 在服务多的机器上会慢一点
 pub const CHECKUP_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// 容器日志：`docker logs --tail` 在日志很多时要读一会儿
+pub const DOCKER_LOG_TIMEOUT: Duration = Duration::from_secs(10);

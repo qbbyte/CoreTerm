@@ -242,6 +242,26 @@ export interface ConnectResult {
   log_path?: string | null;
 }
 
+/** 容器列表里的一条（`docker ps` 的一行） */
+export interface Container {
+  id: string;
+  name: string;
+  image: string;
+  /** running / exited / created / paused … */
+  state: string;
+  /** `Up 3 hours` / `Exited (0) 2 days ago` */
+  status: string;
+  /** `0.0.0.0:8080->80/tcp`，没有映射时为空串 */
+  ports: string;
+}
+
+export interface ContainerList {
+  /** docker 可用（装了、在跑、有权限）；不可用时界面整块收起来 */
+  available: boolean;
+  items: Container[];
+  error: string;
+}
+
 /** 体检里的一项：`level` 只用 ok / warn / bad / unknown 四值 */
 export interface CheckItem {
   id: string;

@@ -12,6 +12,7 @@ import { computed, defineAsyncComponent, markRaw } from "vue";
 import {
   ArrowDownUp,
   ArrowRightLeft,
+  Boxes,
   ChevronRight,
   FileClock,
   Gauge,
@@ -24,6 +25,7 @@ import { store } from "../store";
 // 非默认页签按需加载：默认只打进「监控」页，其余页签首次切入时才拉分片
 const PortPanel = defineAsyncComponent(() => import("./ports/PortPanel.vue"));
 const CheckupPanel = defineAsyncComponent(() => import("./checkup/CheckupPanel.vue"));
+const DockerPanel = defineAsyncComponent(() => import("./docker/DockerPanel.vue"));
 const ForwardDialog = defineAsyncComponent(() => import("./sftp/ForwardDialog.vue"));
 const SysPanel = defineAsyncComponent(() => import("./sys/SysPanel.vue"));
 const TransferDrawer = defineAsyncComponent(() => import("./TransferDrawer.vue"));
@@ -40,6 +42,7 @@ const tab = computed(() => store.ui.toolTab);
 const tabs = [
   { key: "sys", label: "监控", icon: markRaw(Gauge) },
   { key: "checkup", label: "体检", icon: markRaw(Stethoscope) },
+  { key: "docker", label: "容器", icon: markRaw(Boxes) },
   { key: "forward", label: "转发", icon: markRaw(ArrowRightLeft) },
   { key: "svclog", label: "服务日志", icon: markRaw(FileClock) },
   { key: "log", label: "日志", icon: markRaw(ScrollText) },
@@ -103,6 +106,7 @@ function onTabsKey(e: KeyboardEvent) {
 
     <SysPanel v-if="tab === 'sys'" class="tool-body" />
     <CheckupPanel v-else-if="tab === 'checkup'" class="tool-body" />
+    <DockerPanel v-else-if="tab === 'docker'" class="tool-body" />
     <ForwardDialog v-else-if="tab === 'forward'" class="tool-body" embedded />
     <ServerLogPanel v-else-if="tab === 'svclog'" class="tool-body" />
     <LogPanel v-else-if="tab === 'log'" class="tool-body" />

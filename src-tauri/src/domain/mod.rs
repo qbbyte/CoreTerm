@@ -5,6 +5,7 @@
 
 pub mod checkup;
 pub mod creds;
+pub mod docker;
 pub mod firewall;
 pub mod localfs;
 pub mod localterm;

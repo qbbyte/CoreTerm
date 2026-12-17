@@ -13,6 +13,7 @@ pub mod batch;
 pub mod checkup;
 pub mod credential;
 pub mod desktop;
+pub mod docker;
 pub mod firewall;
 pub mod forward;
 pub mod host;
