@@ -15,7 +15,7 @@ import { logTailStart, logTailStop } from "../api/logtail";
 import { pushLog } from "./eventlog";
 import { store } from "./state";
 
-export type LogTailMode = "file" | "journal";
+export type LogTailMode = "file" | "journal" | "container";
 
 /** 缓冲区上限，超了从头丢 */
 const MAX_LINES = 2000;
@@ -132,7 +132,8 @@ export async function startTail(
   }
   const t = target.trim();
   if (!t) {
-    tailState.error = mode === "file" ? "填日志文件路径" : "填 systemd 单元名";
+    tailState.error =
+      mode === "file" ? "填日志文件路径" : mode === "journal" ? "填 systemd 单元名" : "填容器名";
     return;
   }
   tailState.loading = true;
@@ -208,4 +209,15 @@ export function exportTail() {
 export function openLogPanel() {
   store.ui.toolTab = "svclog";
   store.ui.toolOpen = true;
+}
+
+/**
+ * 直接跟随某个容器的日志（`docker logs -f`）。
+ *
+ * 从容器页点「实时跟随」走这里：换页、开面板、起跟读三件事一次做完，
+ * 用户不用先切页签再手填容器名 —— 名字填错一个字符就是空面板。
+ */
+export async function tailContainerLogs(sessionId: string, container: string, lines = 200) {
+  openLogPanel();
+  await startTail(sessionId, container, "container", lines);
 }

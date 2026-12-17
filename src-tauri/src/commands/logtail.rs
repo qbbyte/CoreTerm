@@ -7,7 +7,7 @@ use crate::domain::logtail::{self, LogTailState, TailMode};
 use crate::domain::ssh::SshState;
 use crate::error::{AppError, AppResult};
 
-/// 开始跟读。`mode` 取 `file` 或 `journal`；同一个会话重复调用会先停掉上一条。
+/// 开始跟读。`mode` 取 `file` / `journal` / `container`；同一个会话重复调用会先停掉上一条。
 #[tauri::command]
 pub async fn log_tail_start(
     app: AppHandle,
@@ -21,6 +21,7 @@ pub async fn log_tail_start(
     let mode = match mode.as_str() {
         "file" => TailMode::File,
         "journal" => TailMode::Journal,
+        "container" => TailMode::Container,
         other => return Err(AppError::other(format!("未知的日志来源：{other}"))),
     };
     logtail::start(

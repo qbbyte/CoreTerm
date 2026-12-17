@@ -21,11 +21,12 @@ use super::ssh::{ClientHandler, SshState};
 /// 会话句柄：`Arc<RwLock<_>>` 让跟读任务和转发、采样共享同一条连接。
 type SessHandle = Arc<RwLock<client::Handle<ClientHandler>>>;
 
-/// 跟读方式：普通日志文件，还是 systemd 的 journal。
+/// 跟读方式：普通日志文件、systemd 的 journal，还是某个容器的日志。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TailMode {
     File,
     Journal,
+    Container,
 }
 
 /// 每个会话同时只有一条跟读任务：换文件时先停旧的，避免两条 `tail` 抢着推。
@@ -87,6 +88,10 @@ fn build_command(mode: TailMode, arg: &str, lines: u32) -> AppResult<String> {
         TailMode::Journal => {
             format!("journalctl -f -n {n} -o short-iso --no-pager -u {quoted} 2>&1")
         }
+        // `docker logs -f` 不像 `tail -F`：容器重启后它会自己结束（日志流断了），
+        // 所以只在跑着的容器上开；它也没有「行」的概念之外的东西，`--tail` 就是行数上限。
+        // 容器名照旧走 quote_arg：单引号被转义，拼不出第二条命令。
+        TailMode::Container => format!("docker logs --follow --tail {n} {quoted} 2>&1"),
     })
 }
 
@@ -200,6 +205,18 @@ mod tests {
         assert_eq!(
             cmd,
             "journalctl -f -n 50 -o short-iso --no-pager -u 'nginx' 2>&1"
+        );
+    }
+
+    #[test]
+    fn container_模式拼出_docker_logs_follow() {
+        let cmd = build_command(TailMode::Container, "web-1", 200).unwrap();
+        assert_eq!(cmd, "docker logs --follow --tail 200 'web-1' 2>&1");
+        // 名字里的引号被转义，注入不进第二条命令
+        let cmd = build_command(TailMode::Container, "a'; rm -rf / #", 10).unwrap();
+        assert_eq!(
+            cmd,
+            r"docker logs --follow --tail 10 'a'\''; rm -rf / #' 2>&1"
         );
     }
 

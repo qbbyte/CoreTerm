@@ -9,7 +9,7 @@
  */
 
 import { computed, onMounted, ref, watch } from "vue";
-import { Boxes, CornerDownRight, RefreshCw } from "lucide-vue-next";
+import { Boxes, CornerDownRight, Radio, RefreshCw } from "lucide-vue-next";
 
 import {
   containers,
@@ -21,15 +21,31 @@ import {
   refreshContainers,
   resetContainers,
   store,
+  tailContainerLogs,
 } from "../../store";
 
 const connected = computed(() => Boolean(store.conn.sessionId));
 /** 展开了日志的那个容器名；同时只开一个，免得一屏里到处是滚动区 */
 const open = ref("");
 
+/** 筛选：名字 / 镜像 / 端口都参与匹配，容器一多就不用拿眼睛扫 */
+const q = ref("");
+
 const running = computed(
   () => (containers.value?.items ?? []).filter((c) => c.state === "running").length
 );
+
+const items = computed(() => {
+  const all = containers.value?.items ?? [];
+  const key = q.value.trim().toLowerCase();
+  if (!key) return all;
+  return all.filter(
+    (c) =>
+      c.name.toLowerCase().includes(key) ||
+      c.image.toLowerCase().includes(key) ||
+      c.ports.toLowerCase().includes(key)
+  );
+});
 
 /** 宿主机标签的名字：容器标签的标题要能看出「哪台机器上的容器」 */
 const hostName = computed(
@@ -48,6 +64,11 @@ function toggle(name: string) {
 /** 进容器：借当前宿主机会话的连接开一条新标签，不重新认证 */
 function enter(name: string) {
   openContainerTab(store.conn.sessionId, hostName.value, name);
+}
+
+/** 实时跟随：切到「服务日志」页并以容器模式跟读（`docker logs -f`） */
+function follow(name: string) {
+  void tailContainerLogs(store.conn.sessionId, name);
 }
 
 onMounted(() => {
@@ -73,6 +94,14 @@ watch(
         {{ running }} 运行 / {{ containers.items.length }} 个
       </span>
       <span class="grow"></span>
+      <input
+        v-if="containers?.available && containers.items.length"
+        v-model="q"
+        class="search"
+        placeholder="筛选"
+        spellcheck="false"
+        title="按容器名 / 镜像 / 端口筛选"
+      />
       <button
         class="refresh"
         :class="{ busy: containersLoading }"
@@ -93,10 +122,12 @@ watch(
     <div v-else-if="!containers.items.length" class="hint">
       这台机器上没有容器（`docker ps -a` 为空）
     </div>
+    <!-- 有容器但筛选没命中：别让人以为列表空了 -->
+    <div v-else-if="!items.length" class="hint">没有匹配「{{ q }}」的容器。</div>
 
     <div v-else class="scroll-y list">
       <div
-        v-for="c in containers.items"
+        v-for="c in items"
         :key="c.id"
         class="row"
         :class="{ on: open === c.name }"
@@ -134,6 +165,15 @@ watch(
           }}</pre>
           <div class="logs-foot">
             <button class="logs-re" @click="loadContainerLogs(c.name, true)">重新读取</button>
+            <button
+              v-if="c.state === 'running'"
+              class="logs-re"
+              title="切到「服务日志」页跟读这个容器（docker logs -f）"
+              @click="follow(c.name)"
+            >
+              <Radio :size="10" :stroke-width="1.8" />
+              实时跟随
+            </button>
             <span class="logs-tip">最近 200 行，最长 32 KB</span>
           </div>
         </div>
@@ -177,6 +217,23 @@ watch(
 }
 .grow {
   flex: 1 1 auto;
+}
+/* 筛选框：只在真有容器时出现，窄面板留给它一半宽度就够 */
+.search {
+  flex: 0 1 96px;
+  min-width: 52px;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--c-border-subtle);
+  border-radius: var(--r-xs);
+  background: var(--c-bg-surface);
+  font: inherit;
+  font-size: var(--fs-11);
+  color: var(--c-text-primary);
+}
+.search:focus {
+  border-color: var(--c-accent);
+  outline: none;
 }
 .refresh {
   display: flex;

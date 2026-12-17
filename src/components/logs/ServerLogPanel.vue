@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-vue-next";
 
-import { store } from "../../store";
+import { store, containers, refreshContainers } from "../../store";
 import { isImeEnter } from "../../utils/keyboard";
 import {
   PRESET_FILES,
@@ -46,6 +46,16 @@ const connected = computed(() => store.conn.status === "online" && !!store.conn.
 const otherSession = computed(
   () => tailState.running && tailState.sessionId !== store.conn.sessionId
 );
+
+/** 容器模式下可点的名字：只列跑着的（`docker logs -f` 在停着的容器上会立刻结束） */
+const runningContainers = computed(() =>
+  (containers.value?.items ?? []).filter((c) => c.state === "running").map((c) => c.name)
+);
+
+// 切到「容器」模式时顺手拉一次列表，省得让人先去容器页点一遍刷新
+watch(mode, (m) => {
+  if (m === "container" && !containers.value && connected.value) void refreshContainers();
+});
 
 /** 断线（会话 id 清空）才清场：切标签不动正在跑的流 */
 watch(
@@ -124,13 +134,26 @@ onMounted(() => {
         >
           服务
         </button>
+        <button
+          :class="{ on: mode === 'container' }"
+          title="跟读容器日志（docker logs -f）"
+          @click="mode = 'container'"
+        >
+          容器
+        </button>
       </div>
 
       <input
         v-model="target"
         class="svc-input mono"
         :list="mode === 'file' ? 'svc-presets' : undefined"
-        :placeholder="mode === 'file' ? '/var/log/nginx/error.log' : 'nginx.service / sshd'"
+        :placeholder="
+          mode === 'file'
+            ? '/var/log/nginx/error.log'
+            : mode === 'journal'
+              ? 'nginx.service / sshd'
+              : '容器名，如 nginx'
+        "
         spellcheck="false"
         @keydown.enter="onTargetEnter"
       />
@@ -171,6 +194,26 @@ onMounted(() => {
       >
         {{ p.replace("/var/log/", "") }}
       </button>
+    </div>
+
+    <!-- 容器模式：直接列出跑着的容器，省得手打名字（打错一个字符就是空面板） -->
+    <div v-else-if="mode === 'container'" class="svc-presets">
+      <button
+        v-for="c in runningContainers.slice(0, 5)"
+        :key="c"
+        class="svc-chip mono"
+        :title="`跟读 ${c} 的日志`"
+        @click="fillFrom(c)"
+      >
+        {{ c }}
+      </button>
+      <span v-if="!runningContainers.length" class="svc-chip-none">
+        {{
+          containers?.available === false
+            ? "这台机器上 docker 不可用"
+            : "还没读到容器，点上方「跟读」前先在容器页刷新一次"
+        }}
+      </span>
     </div>
 
     <div class="svc-bar">
@@ -219,7 +262,7 @@ onMounted(() => {
       <p v-if="!tailState.rows.length" class="svc-empty">
         {{
           connected
-            ? "填一个日志路径或 systemd 单元，点「跟读」。"
+            ? "填一个日志路径、systemd 单元或容器名，点「跟读」。"
             : "先连一台主机，再回来跟读它的日志。"
         }}
       </p>
@@ -339,6 +382,15 @@ onMounted(() => {
 .svc-chip:hover {
   color: var(--c-accent);
   background: var(--c-accent-soft);
+}
+/* 容器模式下列表还没读到时占这一行，不塌成空白 */
+.svc-chip-none {
+  align-self: center;
+  font-size: 10px;
+  color: var(--c-text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .svc-bar {
