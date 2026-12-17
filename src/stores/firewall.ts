@@ -11,6 +11,7 @@
 import { firewallStatus } from "../api/firewall";
 import type { FirewallRule, FirewallStatus, PortPolicy } from "../types";
 import { store } from "./state";
+import { clearSudo, sudoOf } from "./sudo";
 
 const INTERVAL = 30_000;
 
@@ -73,6 +74,8 @@ export async function refreshFirewall() {
   const id = local ? "" : store.conn.sessionId;
 
   if (id !== lastId) {
+    // 换机器就把上一台的 sudo 口令丢掉：它是那台机器的口令，不该活到下一次
+    clearSudo(lastId);
     lastId = id;
     store.fw = emptyFirewall();
   }
@@ -80,7 +83,7 @@ export async function refreshFirewall() {
 
   store.fwLoading = true;
   try {
-    const res = await firewallStatus(id);
+    const res = await firewallStatus(id, sudoOf(id));
     // 会话可能在请求途中被切走，结果不能落到别的机器上
     if (lastId !== id) return;
     store.fw = res;
@@ -114,6 +117,7 @@ export function stopFirewallPolling() {
 
 export function resetFirewall() {
   stopFirewallPolling();
+  clearSudo(lastId);
   lastId = "";
   store.fw = emptyFirewall();
   store.fwLoading = false;

@@ -7,6 +7,7 @@
 
 import { portList } from "../api/ports";
 import { store } from "./state";
+import { clearSudo, sudoOf } from "./sudo";
 
 const INTERVAL = 10_000;
 
@@ -21,6 +22,8 @@ export async function refreshPorts() {
   const id = local ? "" : store.conn.sessionId;
 
   if (id !== lastId) {
+    // 与防火墙同步：换机器先丢掉旧机器的 sudo 口令
+    clearSudo(lastId);
     lastId = id;
     store.ports.entries = [];
     store.ports.source = "";
@@ -35,7 +38,7 @@ export async function refreshPorts() {
 
   store.ports.loading = true;
   try {
-    const res = await portList(id);
+    const res = await portList(id, sudoOf(id));
     store.ports.entries = res.entries;
     store.ports.source = res.source;
     store.ports.limited = res.limited;
@@ -70,6 +73,7 @@ export function stopPortPolling() {
 
 export function resetPorts() {
   stopPortPolling();
+  clearSudo(lastId);
   lastId = "";
   store.ports.entries = [];
   store.ports.source = "";

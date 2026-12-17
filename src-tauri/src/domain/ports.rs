@@ -15,7 +15,7 @@
 use serde::Serialize;
 
 use crate::config::PORT_SCAN_TIMEOUT;
-use crate::domain::ssh::{exec_collect, SshState};
+use crate::domain::ssh::{exec_privileged, SshState};
 use crate::error::AppResult;
 
 /// 两条命令一起发：先看 `ss` 有没有输出，没有再退 `netstat`。
@@ -58,11 +58,13 @@ pub struct PortList {
 
 /// 扫一次。
 ///
+/// `sudo` 的处理与防火墙那边一致：给了就以 root 跑，进程名与 pid 才看得全。
+///
 /// # Errors
 ///
-/// 会话已断开、通道打不开，或超过 `PORT_SCAN_TIMEOUT` 没有收完。
-pub(crate) async fn list(state: &SshState, id: &str) -> AppResult<PortList> {
-    let raw = exec_collect(state, id, SCAN_CMD, PORT_SCAN_TIMEOUT).await?;
+/// 会话已断开、通道打不开、sudo 口令错，或超过 [`PORT_SCAN_TIMEOUT`] 没有收完。
+pub(crate) async fn list(state: &SshState, id: &str, sudo: Option<&str>) -> AppResult<PortList> {
+    let raw = exec_privileged(state, id, SCAN_CMD, sudo, PORT_SCAN_TIMEOUT).await?;
     Ok(parse(&raw))
 }
 

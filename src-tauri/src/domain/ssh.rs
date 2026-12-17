@@ -1599,6 +1599,118 @@ pub(crate) async fn exec_collect(
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
+/// 同 [`exec_collect`]，但先把 `input` 写进通道的 stdin 再 `eof`。
+///
+/// 目前只有 sudo 用得上：`sudo -S` 从 stdin 读口令，`sh -s` 从 stdin 读脚本。
+///
+/// # Errors
+///
+/// 与 [`exec_collect`] 相同。
+pub(crate) async fn exec_collect_stdin(
+    state: &SshState,
+    id: &str,
+    cmd: &str,
+    input: &[u8],
+    deadline: Duration,
+) -> AppResult<String> {
+    let handle = state.handle(id)?;
+    let mut channel = {
+        let h = handle.read().await;
+        h.channel_open_session()
+            .await
+            .map_err(|e| AppError::other(format!("打开命令通道失败：{e}")))?
+    };
+
+    channel
+        .exec(true, cmd)
+        .await
+        .map_err(|e| AppError::other(format!("执行远端命令失败：{e}")))?;
+    channel
+        .data(input)
+        .await
+        .map_err(|e| AppError::other(format!("写命令通道失败：{e}")))?;
+    channel
+        .eof()
+        .await
+        .map_err(|e| AppError::other(format!("关闭命令通道失败：{e}")))?;
+
+    let mut out: Vec<u8> = Vec::with_capacity(8 * 1024);
+    let collect = async {
+        while let Some(msg) = channel.wait().await {
+            match msg {
+                ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => {
+                    out.extend_from_slice(&data);
+                    if out.len() >= MAX_EXEC_BYTES {
+                        break;
+                    }
+                }
+                ChannelMsg::Eof | ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+    };
+
+    timeout(deadline, collect)
+        .await
+        .map_err(|_| AppError::other("执行远端命令超时"))?;
+
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// sudo 通道要做的事：命令与 stdin 内容。
+///
+/// 为什么不拼成 `sudo -c '脚本'`：探测脚本自己带单引号（`echo '@bin'`），再包
+/// 一层就得处理转义，错一个字符就是"命令失败"而不是"没有规则"。`sh -s` 从
+/// stdin 读脚本，没有这层转义 —— sudo 只读第一行（读到换行就停），剩下的留给
+/// sh，这是 `echo 口令 | sudo -S …` 的标准行为。
+///
+/// 口令里的换行一律截断：多出来的行会被 sh 当成脚本的第一句执行。
+pub(crate) fn sudo_stdin(script: &str, password: &str) -> (String, Vec<u8>) {
+    let pw = password.split(['\r', '\n']).next().unwrap_or_default();
+    let mut input = Vec::with_capacity(pw.len() + script.len() + 2);
+    input.extend_from_slice(pw.as_bytes());
+    input.push(b'\n');
+    input.extend_from_slice(script.as_bytes());
+    if !script.ends_with('\n') {
+        input.push(b'\n');
+    }
+    // `-p ''` 把提示串置空：不然它在非 tty 下也会往 stdout 打 `[sudo] password for x:`
+    (String::from("sudo -S -p '' sh -s"), input)
+}
+
+/// 采一段只读数据：给了 sudo 口令就以 root 跑，没给就按登录用户跑。
+///
+/// 只用于**只读采集**。改规则、动服务这类写操作不从这里走 —— 一个只能读的
+/// 通道，误用也伤不到机器。
+///
+/// # Errors
+///
+/// 通道失败、超时，或 sudo 明确拒绝（口令错、账号不在 sudoers 里）。
+pub(crate) async fn exec_privileged(
+    state: &SshState,
+    id: &str,
+    script: &str,
+    sudo: Option<&str>,
+    deadline: Duration,
+) -> AppResult<String> {
+    let Some(password) = sudo.map(str::trim).filter(|p| !p.is_empty()) else {
+        return exec_collect(state, id, script, deadline).await;
+    };
+
+    let (cmd, input) = sudo_stdin(script, password);
+    let out = exec_collect_stdin(state, id, &cmd, &input, deadline).await?;
+    let lower = out.to_lowercase();
+    if lower.contains("sorry, try again") || lower.contains("incorrect password") {
+        return Err(AppError::other("sudo 口令不正确"));
+    }
+    if lower.contains("not in the sudoers file") {
+        return Err(AppError::other(
+            "这个账号没有 sudo 权限（不在 sudoers 里），换 root 账号连接",
+        ));
+    }
+    Ok(out)
+}
+
 /// 一次性的 `exec` 结果。批量执行要区分正常输出与报错、还要看远端退出码，
 /// 所以 stdout / stderr 分开收，不像 `exec_collect` 那样混成一个字符串。
 #[derive(Serialize)]
@@ -2030,6 +2142,24 @@ mod tests {
 
         hop.key_path = None;
         assert!(hop_opts(&hop, &target).is_err(), "选了私钥却没填路径应报错");
+    }
+
+    #[test]
+    fn sudo_stdin_puts_password_first_then_script() {
+        let (cmd, input) = sudo_stdin("echo '@bin'; id", "hunter2");
+        // 提示串置空，否则非 tty 下会往 stdout 打 `[sudo] password for ...`
+        assert_eq!(cmd, "sudo -S -p '' sh -s");
+        assert_eq!(
+            String::from_utf8_lossy(&input),
+            "hunter2\necho '@bin'; id\n"
+        );
+    }
+
+    #[test]
+    fn sudo_stdin_cuts_password_at_newline() {
+        // 口令里混进换行时，多出来的行会被 sh 当成脚本第一句执行
+        let (_, input) = sudo_stdin("id\n", "p\nrm -rf /");
+        assert_eq!(String::from_utf8_lossy(&input), "p\nid\n");
     }
 
     #[test]

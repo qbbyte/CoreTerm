@@ -33,6 +33,7 @@ export * from "./sysmon";
 export * from "./logtail";
 export * from "./ports";
 export * from "./firewall";
+export * from "./sudo";
 export * from "./transfer";
 export * from "./transferQueue";
 export * from "./credential";

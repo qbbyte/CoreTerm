@@ -25,6 +25,7 @@ import {
 } from "../../store";
 import type { PortEntry } from "../../types";
 import { summarizeExposure } from "../../utils/exposure";
+import SudoPrompt from "./SudoPrompt.vue";
 
 const view = ref<"ports" | "fw">("ports");
 const filter = ref<"all" | "tcp" | "udp" | "risky">("all");
@@ -62,7 +63,7 @@ const fwReason = computed(() => {
 });
 const fwReasonTitle = computed(() => {
   if (fw.value.needRoot)
-    return "读 ufw 状态需要 root：换 root 账号连一次，或看防火墙子视图里的说明";
+    return "读 ufw 状态需要 root：切到防火墙子视图填一次 sudo 口令，或换 root 账号连接";
   if (!fw.value.installed.length)
     return "远端没装 ufw / firewalld / nftables / iptables，端口放行情况无从判断";
   return fw.value.active
@@ -164,7 +165,7 @@ watch(
       <span
         v-if="view === 'ports' && showLimited"
         class="warn-txt"
-        title="普通用户只能看到自己名下进程，用 root 连接可看全"
+        title="普通用户只能看到自己名下进程，填 sudo 口令可看全"
       >
         进程名需 root
       </span>
@@ -173,6 +174,9 @@ watch(
         <RefreshCw :size="12" :stroke-width="1.5" />
       </button>
     </div>
+
+    <!-- 进程名不全时给一条提权入口：只读采集，口令只留在内存 -->
+    <SudoPrompt v-if="view === 'ports' && showLimited" />
 
     <!-- 暴露面摘要：把「放行了几个洞」直接数出来，省得一行行数状态点 -->
     <div v-if="view === 'ports' && connected && all.length" class="expo">
@@ -268,8 +272,11 @@ watch(
         <div v-if="fw.needRoot" class="hint">
           <div>
             {{ fw.error || "读取防火墙需要 root 权限" }}
-            <div class="sub">用 root 账号连接，或在该机器的 sudoers 里放开对应命令</div>
+            <div class="sub">
+              填当前账号的 sudo 口令即可只读地读一次；口令只留在这次运行的内存里，不写盘、不进凭据库
+            </div>
           </div>
+          <SudoPrompt />
         </div>
         <div v-else-if="fw.error && !fw.rules.length" class="hint">{{ fw.error }}</div>
         <div v-else-if="!fw.active" class="hint">

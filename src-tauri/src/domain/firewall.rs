@@ -19,7 +19,7 @@
 use serde::Serialize;
 
 use crate::config::FIREWALL_TIMEOUT;
-use crate::domain::ssh::{exec_collect, SshState};
+use crate::domain::ssh::{exec_privileged, SshState};
 use crate::error::AppResult;
 
 /// 每个后端最多读多少行。生产机的 `nft list ruleset` 上千行很常见，不截断
@@ -122,11 +122,19 @@ impl Engine {
 
 /// 探一次。
 ///
+/// `sudo` 是用户在端口页里临时填的口令（只在这台机器的这次运行里）：给了就以
+/// root 跑同一段探测脚本，ufw / nftables / iptables 都能读到真规则。没给就按
+/// 登录用户跑，`need_root` 照旧如实置位 —— 这条路径不假装"没权限"等于"没规则"。
+///
 /// # Errors
 ///
-/// 会话已断开、通道打不开，或超过 [`FIREWALL_TIMEOUT`] 没有收完。
-pub(crate) async fn status(state: &SshState, id: &str) -> AppResult<FirewallStatus> {
-    let text = exec_collect(state, id, PROBE_CMD, FIREWALL_TIMEOUT).await?;
+/// 会话已断开、通道打不开、sudo 口令错，或超过 [`FIREWALL_TIMEOUT`] 没有收完。
+pub(crate) async fn status(
+    state: &SshState,
+    id: &str,
+    sudo: Option<&str>,
+) -> AppResult<FirewallStatus> {
+    let text = exec_privileged(state, id, PROBE_CMD, sudo, FIREWALL_TIMEOUT).await?;
     Ok(parse(&text))
 }
 
