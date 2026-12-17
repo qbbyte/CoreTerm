@@ -211,8 +211,17 @@ function onTabsKey(e: KeyboardEvent) {
   border: 0;
 }
 
-/* 窄面板（约 460px 以下）：文字换图标，badge 挪到右上角当角标，六个页签一屏放得下 */
+/* 窄面板（约 460px 以下）：文字换图标，badge 挪到右上角当角标。
+   页签到 8 个后一行放不下（30px × 8 + 间距），改成换行 —— 横向滚动条是隐藏的，
+   靠滚动才能看到最后一个页签等于「容器」这一页找不到。 */
 @container toolpanel (max-width: 460px) {
+  .tool-tabs {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 38px;
+    padding: 5px 8px;
+    overflow-x: visible;
+  }
   .tab {
     justify-content: center;
     width: 30px;
