@@ -7,6 +7,11 @@
  * 预算留了余量，正常迭代不会触发；真需要放宽就显式改这里，
  * 让体积变化成为一次被看见的决定。
  *
+ * 2026-12 从 320 提到 500：318.6 KB 时余量只剩 1.4 KB，任何一个新弹窗都会撞线，
+ * 而按现在的拆分粒度（最大分片 xterm 110 KB gzip / 主包 133 KB）再切一刀能省的不多、
+ * 反而会把首屏要用的东西推后加载。500 是「够再写几个功能，但仍然会拦住误引整包」
+ * 的位置：真涨到 500 说明该重新看拆分了。
+ *
  * 用法：node scripts/check-bundle-size.mjs [dist 目录] [预算 KB]
  */
 import { readdirSync, readFileSync } from "node:fs";
@@ -14,7 +19,7 @@ import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 
 const DIST = process.argv[2] ?? "dist";
-const BUDGET_KB = Number(process.argv[3] ?? process.env.BUNDLE_BUDGET_KB ?? 320);
+const BUDGET_KB = Number(process.argv[3] ?? process.env.BUNDLE_BUDGET_KB ?? 500);
 const ASSETS = join(DIST, "assets");
 
 let raw = 0;
