@@ -254,6 +254,8 @@ export const store = reactive({
     /** 正在把哪条快速连接临时会话保存进主机库；空串表示不是这条路径 */
     saveAdhocId: "",
     settingsOpen: false,
+    /** 命令面板（Ctrl+K）是否打开 */
+    paletteOpen: false,
     /**
      * 右侧工具面板是否展开。宽窗时占第四列（宽度可拖），窄窗（<=1100px）
      * 时变成从右侧滑出的浮层——两种情况共用这一个开关。

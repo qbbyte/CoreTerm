@@ -22,6 +22,8 @@ const SessionBundleDialog = defineAsyncComponent(
   () => import("./components/SessionBundleDialog.vue")
 );
 const SettingsDialog = defineAsyncComponent(() => import("./components/SettingsDialog.vue"));
+// 命令面板（Ctrl+K）要一按就出，不等分片；它只依赖 store，体积很小
+import CommandPalette from "./components/CommandPalette.vue";
 import {
   store,
   loadSessions,
@@ -159,6 +161,12 @@ function onKeydown(e: KeyboardEvent) {
   }
   if (!(e.ctrlKey || e.metaKey)) return;
   const k = e.key.toLowerCase();
+  if (k === "k" && !e.shiftKey && !e.altKey) {
+    // Ctrl/⌘+K：命令面板。输入框里按也认 —— 面板本身没有嵌套输入的场景
+    e.preventDefault();
+    store.ui.paletteOpen = !store.ui.paletteOpen;
+    return;
+  }
   if (e.key === "Tab") {
     e.preventDefault();
     cycleTab(e.shiftKey ? -1 : 1);
@@ -290,6 +298,8 @@ onBeforeUnmount(() => {
     <SshConfigImportDialog />
     <SessionBundleDialog />
     <SettingsDialog />
+    <!-- Ctrl+K：一个输入框找遍主机、标签、面板页签、动作与快捷命令 -->
+    <CommandPalette />
     <!-- 转发页签里点「浮到独立窗口」：面板太窄时把规则表单放大来看 -->
     <ForwardDialog v-if="store.forwardOpen" />
     <!-- OTP / 2FA：服务端主动要的输入，层级压在其余弹窗之上 -->

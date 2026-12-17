@@ -271,6 +271,14 @@ export function useTerminalInstance(opts: {
         opts.onOpenSearch();
         return false;
       }
+      // Ctrl+K：命令面板。必须在终端里拦 —— readline 拿 Ctrl+K 当「删到行尾」，
+      // 放行会先删掉半行命令又冒出个面板
+      if (ctrl && !ev.shiftKey && !ev.altKey && ev.code === "KeyK") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        store.ui.paletteOpen = true;
+        return false;
+      }
       // Ctrl+Shift+F：搜会话。必须在这里掐断，否则控制字符会发给远端
       if (ctrl && ev.shiftKey && ev.code === "KeyF") {
         ev.preventDefault();
