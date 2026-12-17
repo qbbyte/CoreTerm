@@ -8,7 +8,8 @@
  * 与其它弹窗的类名互不干扰。
  */
 
-import { ref } from "vue";
+import { onMounted, ref } from "vue";
+import { getVersion } from "@tauri-apps/api/app";
 import { HardDrive, KeyRound, Keyboard, SquareTerminal, Type, X } from "lucide-vue-next";
 import { store } from "../store";
 import ModalDialog from "./common/ModalDialog.vue";
@@ -37,6 +38,13 @@ const TITLES: Record<TabId, string> = {
 };
 
 const tab = ref<TabId>("look");
+
+// 左栏页脚显示版本号：问 Tauri（读的是打包进来的 tauri.conf.json），不再写死字面量 ——
+// 写死的那份 0.1.0 每次发版都会忘改。浏览器里跑（没有 Tauri）时回落到当前版本。
+const version = ref("0.2.0");
+onMounted(async () => {
+  version.value = await getVersion().catch(() => "0.2.0");
+});
 
 function close() {
   store.ui.settingsOpen = false;
@@ -71,7 +79,7 @@ function close() {
           <span class="side-label">{{ t.label }}</span>
         </button>
       </nav>
-      <div class="side-foot tabular">CoreTerm 0.1.0</div>
+      <div class="side-foot tabular">CoreTerm {{ version }}</div>
     </aside>
 
     <!-- 右栏：当前分组内容 -->

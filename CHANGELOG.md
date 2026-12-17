@@ -5,6 +5,12 @@
 
 ## [未发布]
 
+（暂无）
+
+## [0.2.0] - 2026-12-17
+
+从「能连」走到「看得见」：容器、体检、防火墙暴露面、sudo 提权采集，加上工作集、命令面板（`Ctrl+K`）与一轮界面布局打磨。
+
 ### 新增
 
 - **容器日志实时跟随**：「服务日志」页多一个「容器」来源，跑 `docker logs -f --tail N`，暂停滚动、过滤、导出、切标签都不丢。选这一档时会直接把跑着的容器列成快捷入口（手打名字错一个字符就是空面板），列表没读过就先拉一次；容器页展开的日志快照里也加了「实时跟随」，点一下切过去接着看。`docker logs -f` 在容器重启后自己结束，所以只对跑着的容器开。
@@ -290,5 +296,6 @@
 - GitHub Actions 双作业：前端 `vue-tsc` + `vitest` + `vite build`；Rust `clippy --all-targets -D warnings`（pedantic 全档）+ `cargo test --lib`。
 - Rust 21 项单测、前端 20 项单测；`domain/` 不出现 `tauri::`，领域逻辑可脱离窗口运行。
 
-[未发布]: https://github.com/qbbyte/CoreTerm/compare/v0.1.0...HEAD
+[未发布]: https://github.com/qbbyte/CoreTerm/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/qbbyte/CoreTerm/releases/tag/v0.2.0
 [0.1.0]: https://github.com/qbbyte/CoreTerm/releases/tag/v0.1.0
