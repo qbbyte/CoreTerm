@@ -683,7 +683,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="ht-win" :style="{ transform: `translateY(${winTop}px)` }">
-          <template v-for="d in winRows" :key="d.k">
+          <template v-for="(d, i) in winRows" :key="d.k">
             <!-- 最近连接：结构之外的一条捷径，没有最近记录时整块不出现 -->
             <div
               v-if="d.tag === 'recentGroup'"
@@ -693,6 +693,8 @@ onBeforeUnmount(() => {
               role="treeitem"
               tabindex="-1"
               aria-level="1"
+              :aria-setsize="dispRows.length"
+              :aria-posinset="winStart + i + 1"
               :aria-expanded="recentOpen"
               @click="onGroupClick($event, RECENT_KEY)"
               @contextmenu.prevent.stop
@@ -713,6 +715,8 @@ onBeforeUnmount(() => {
               role="treeitem"
               tabindex="-1"
               aria-level="2"
+              :aria-setsize="dispRows.length"
+              :aria-posinset="winStart + i + 1"
               :aria-selected="store.activeTab === d.session.id"
               @click="onHostClick($event, d.session)"
               @contextmenu.prevent.stop="openHostMenu($event, d.session)"
@@ -742,6 +746,8 @@ onBeforeUnmount(() => {
               role="treeitem"
               tabindex="-1"
               :aria-level="d.row.depth + 1"
+              :aria-setsize="dispRows.length"
+              :aria-posinset="winStart + i + 1"
               :aria-expanded="d.row.type === 'group' && d.row.kids ? !d.row.closed : undefined"
               :aria-selected="d.row.type === 'host' ? store.activeTab === d.row.key : undefined"
               :title="

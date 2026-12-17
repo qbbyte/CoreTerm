@@ -54,6 +54,22 @@ const showLimited = computed(() => store.ports.limited && all.value.length > 0);
 /** 防火墙数据可用时才标状态点，否则留空，不给人"都放行"的错觉 */
 const fwUsable = computed(() => fw.value.active && !fw.value.needRoot);
 
+/** 读不到防火墙时的一句话原因：摘要行只给它留一小截，细说放 title */
+const fwReason = computed(() => {
+  if (fw.value.needRoot) return "需要 root";
+  if (!fw.value.installed.length) return "未装防火墙";
+  return fw.value.active ? "认不出规则" : "未启用";
+});
+const fwReasonTitle = computed(() => {
+  if (fw.value.needRoot)
+    return "读 ufw 状态需要 root：换 root 账号连一次，或看防火墙子视图里的说明";
+  if (!fw.value.installed.length)
+    return "远端没装 ufw / firewalld / nftables / iptables，端口放行情况无从判断";
+  return fw.value.active
+    ? "防火墙在跑，但规则是表达式（nftables / iptables），认不出具体端口就不下「放行」的结论"
+    : "装了防火墙但没启用：此时能不能连取决于别的设备，端口页不做推断";
+});
+
 const loading = computed(() => (view.value === "ports" ? store.ports.loading : store.fwLoading));
 function refresh() {
   void refreshPorts();
@@ -175,11 +191,9 @@ watch(
         </span>
       </template>
       <span v-else class="expo-item">
-        防火墙信息不可用（{{
-          fw.needRoot ? "需要 root" : fw.active ? "认不出规则" : "未启用"
-        }}），<b class="tabular">{{ all.length }}</b>
-        个监听端口的放行情况未知
+        <span class="dot"></span>未知 <b class="tabular">{{ exposure.total }}</b>
       </span>
+      <span v-if="!fwUsable" class="expo-note" :title="fwReasonTitle">{{ fwReason }}</span>
       <!-- 高危放摘要行里，别塞进上面那排胶囊：窄面板里它会被横向滚出可视区 -->
       <button
         v-if="exposure.risky.length"
@@ -381,6 +395,12 @@ watch(
 .expo-item b {
   font-weight: 600;
   color: var(--c-text-primary);
+}
+/* 读不到防火墙时的原因：一行小字接在「未知 N」后面，不抢镜 */
+.expo-note {
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+  cursor: help;
 }
 .expo-btn {
   display: inline-flex;

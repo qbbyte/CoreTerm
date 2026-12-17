@@ -35,20 +35,6 @@ const speed = computed(() => {
   return total > 0 ? fmtSpeed(total) : "—";
 });
 
-/** SFTP 真实状态取代原来永远为空的延迟占位 */
-const sftpLabel = computed(() => {
-  switch (store.sftp.status) {
-    case "ready":
-      return "SFTP 就绪";
-    case "loading":
-      return "SFTP 连接中";
-    case "error":
-      return "SFTP 不可用";
-    default:
-      return "SFTP —";
-  }
-});
-
 /**
  * 状态栏只放「此刻有信息量」的东西。
  * 没连上时右侧四项（SFTP / 字符集 / 尺寸 / 速度）本来全是「—」，四个破折号并排
@@ -61,6 +47,25 @@ const hasTraffic = computed(() => speed.value !== "—");
 const activeSession = computed(() =>
   store.activeTab ? (findSessionMeta(store.activeTab) ?? null) : null
 );
+
+/**
+ * SFTP 真实状态取代原来永远为空的延迟占位。
+ * 空串表示「不显示」：本地终端没有 SFTP（`store.sftp` 还可能是上一台机器的残留），
+ * SSH 会话在 SFTP 通道真起来之前也不该摆一个破折号 —— 没有信息就不占位置。
+ */
+const sftpLabel = computed(() => {
+  if (activeSession.value?.kind === "local") return "";
+  switch (store.sftp.status) {
+    case "ready":
+      return "SFTP 就绪";
+    case "loading":
+      return "SFTP 连接中";
+    case "error":
+      return "SFTP 不可用";
+    default:
+      return "";
+  }
+});
 
 /**
  * 状态栏最该回答"我连的是哪台机器"。端口只有非 22 时才写出来，
@@ -111,7 +116,7 @@ function pickEncoding(id: string) {
         <span class="host-name tabular">{{ hostLabel }}</span>
       </span>
     </template>
-    <template v-if="online">
+    <template v-if="online && sftpLabel">
       <span class="sep"></span>
       <span class="item">{{ sftpLabel }}</span>
     </template>

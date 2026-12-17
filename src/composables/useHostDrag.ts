@@ -19,6 +19,17 @@ export type DragPayload =
 const DRAG_THRESHOLD = 4;
 
 /**
+ * 贴边自动滚动：指针进到可滚动容器的上下 EDGE 像素内就开始滚，
+ * 越靠边越快（每帧最多 SPEED_MAX 像素）。
+ *
+ * 树改成虚拟滚动以后，视口外那一行根本没挂到 DOM 上，`elementFromPoint`
+ * 永远找不到它 —— 不给拖拽留个自动滚动，几千台机器就只能拖到眼前那几十行里。
+ * 滚动之后指针位置没变、但下面已经是另一行了，所以每滚一帧要重新命中一次。
+ */
+const EDGE = 28;
+const SPEED_MAX = 14;
+
+/**
  * 上一次拖动的结束时间。
  *
  * 不能只用一个布尔标志：拖动没落在任何目录上时也要吞掉这次点击，而 WebView2 的
@@ -26,6 +37,19 @@ const DRAG_THRESHOLD = 4;
  * 用户紧接着的第二次正常点击。
  */
 const CLICK_AFTER_DRAG_MS = 250;
+
+/** 从指针下的元素往上找第一个「真能滚」的祖先 */
+function findScroller(from: Element | null): HTMLElement | null {
+  let n: Element | null = from;
+  while (n && n !== document.body && n !== document.documentElement) {
+    if (n instanceof HTMLElement) {
+      const oy = getComputedStyle(n).overflowY;
+      if ((oy === "auto" || oy === "scroll") && n.scrollHeight > n.clientHeight + 1) return n;
+    }
+    n = n.parentElement;
+  }
+  return null;
+}
 
 export function useHostDrag() {
   /** 正在拖的东西；`null` 表示没在拖 */
@@ -37,6 +61,11 @@ export function useHostDrag() {
   /** 已按下但还没越过阈值 —— 此时仍然是普通点击 */
   let press: { x: number; y: number; payload: DragPayload } | null = null;
   let dragEndedAt = 0;
+  /** 指针位置：自动滚动时指针不动，命中判定要用最后一次的坐标 */
+  let pointer = { x: 0, y: 0 };
+  /** 拖动过程中指针所在的可滚动容器与滚动帧回调 */
+  let scroller: HTMLElement | null = null;
+  let raf = 0;
 
   /**
    * 这个投放目标能不能接住当前拖的东西。
@@ -65,6 +94,46 @@ export function useHostDrag() {
     window.addEventListener("mouseup", onPressUp);
   }
 
+  /**
+   * 指针下面是哪个投放目标。
+   * 浮层不接收指针事件，因此这里拿到的一定是下面的行 / 目录节点。
+   */
+  function hitTest(): Element | null {
+    const el = document.elementFromPoint(pointer.x, pointer.y);
+    const node = el?.closest<HTMLElement>("[data-drop]");
+    let next: string | null = null;
+    if (node) {
+      if (node.dataset.drop === "root") {
+        if (canDrop("", "root")) next = "__root__";
+      } else {
+        const path = node.dataset.dropPath ?? "";
+        if (canDrop(path, "group")) next = path;
+      }
+    }
+    hoverPath.value = next;
+    return el;
+  }
+
+  /** 贴在容器上下边缘时按帧滚，每滚一帧重算一次投放目标（指针没动，下面换行了） */
+  function autoScroll() {
+    raf = 0;
+    if (!drag.value || !scroller) return;
+    const r = scroller.getBoundingClientRect();
+    let dy = 0;
+    if (pointer.y < r.top + EDGE) {
+      dy = -Math.ceil(((r.top + EDGE - pointer.y) / EDGE) * SPEED_MAX);
+    } else if (pointer.y > r.bottom - EDGE) {
+      dy = Math.ceil(((pointer.y - (r.bottom - EDGE)) / EDGE) * SPEED_MAX);
+    }
+    if (!dy) return;
+    const before = scroller.scrollTop;
+    scroller.scrollTop = before + dy;
+    // 到底 / 到顶时不再空转，等下一次 mousemove 重新起帧
+    if (scroller.scrollTop === before) return;
+    hitTest();
+    raf = requestAnimationFrame(autoScroll);
+  }
+
   function onPressMove(e: MouseEvent) {
     if (!press) return;
     if (!drag.value) {
@@ -77,24 +146,14 @@ export function useHostDrag() {
       drag.value = press.payload;
       document.body.classList.add("is-dragging");
     }
+    pointer = { x: e.clientX, y: e.clientY };
     ghost.value = {
       x: e.clientX,
       y: e.clientY,
       label: press.payload.kind === "session" ? press.payload.label : press.payload.path,
     };
-    // 浮层不接收指针事件，因此这里拿到的一定是下面的行 / 目录节点
-    const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
-    const node = el?.closest<HTMLElement>("[data-drop]");
-    let next: string | null = null;
-    if (node) {
-      if (node.dataset.drop === "root") {
-        if (canDrop("", "root")) next = "__root__";
-      } else {
-        const path = node.dataset.dropPath ?? "";
-        if (canDrop(path, "group")) next = path;
-      }
-    }
-    hoverPath.value = next;
+    scroller = findScroller(hitTest());
+    if (scroller && !raf) raf = requestAnimationFrame(autoScroll);
   }
 
   function onPressUp() {
@@ -127,6 +186,9 @@ export function useHostDrag() {
     drag.value = null;
     hoverPath.value = null;
     ghost.value = null;
+    scroller = null;
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
     document.body.classList.remove("is-dragging");
     window.removeEventListener("mousemove", onPressMove);
     window.removeEventListener("mouseup", onPressUp);
