@@ -11,7 +11,7 @@
  */
 
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { RefreshCw, ShieldCheck } from "lucide-vue-next";
+import { RefreshCw, ShieldAlert, ShieldCheck } from "lucide-vue-next";
 
 import {
   portPolicy,
@@ -24,15 +24,24 @@ import {
   store,
 } from "../../store";
 import type { PortEntry } from "../../types";
+import { summarizeExposure } from "../../utils/exposure";
 
 const view = ref<"ports" | "fw">("ports");
-const filter = ref<"all" | "tcp" | "udp">("all");
+const filter = ref<"all" | "tcp" | "udp" | "risky">("all");
 
 const all = computed(() => store.ports.entries);
 const tcpCount = computed(() => all.value.filter((p) => p.proto.startsWith("tcp")).length);
 const udpCount = computed(() => all.value.filter((p) => p.proto.startsWith("udp")).length);
 
+const fw = computed(() => store.fw);
+
+/** 摘要：按放行处境分桶，外加「通配 + 放行 + 敏感端口」的高危清单 */
+const exposure = computed(() =>
+  summarizeExposure(all.value, (p) => portPolicy(p.port, p.proto, fw.value))
+);
+
 const rows = computed(() => {
+  if (filter.value === "risky") return exposure.value.risky;
   if (filter.value === "tcp") return all.value.filter((p) => p.proto.startsWith("tcp"));
   if (filter.value === "udp") return all.value.filter((p) => p.proto.startsWith("udp"));
   return all.value;
@@ -42,12 +51,10 @@ const connected = computed(() => Boolean(store.conn.sessionId));
 /** 只在真有数据时提示权限，空列表提示这个会误导 */
 const showLimited = computed(() => store.ports.limited && all.value.length > 0);
 
-const fw = computed(() => store.fw);
 /** 防火墙数据可用时才标状态点，否则留空，不给人"都放行"的错觉 */
 const fwUsable = computed(() => fw.value.active && !fw.value.needRoot);
 
 const loading = computed(() => (view.value === "ports" ? store.ports.loading : store.fwLoading));
-
 function refresh() {
   void refreshPorts();
   void refreshFirewall();
@@ -148,6 +155,41 @@ watch(
 
       <button class="refresh" :class="{ busy: loading }" title="立即刷新" @click="refresh()">
         <RefreshCw :size="12" :stroke-width="1.5" />
+      </button>
+    </div>
+
+    <!-- 暴露面摘要：把「放行了几个洞」直接数出来，省得一行行数状态点 -->
+    <div v-if="view === 'ports' && connected && all.length" class="expo">
+      <template v-if="fwUsable">
+        <span class="expo-item">
+          <span class="dot ok"></span>放行 <b class="tabular">{{ exposure.open }}</b>
+        </span>
+        <span class="expo-item">
+          <span class="dot part"></span>仅特定来源 <b class="tabular">{{ exposure.limited }}</b>
+        </span>
+        <span class="expo-item">
+          <span class="dot no"></span>未放行 <b class="tabular">{{ exposure.blocked }}</b>
+        </span>
+        <span v-if="exposure.unknown" class="expo-item">
+          <span class="dot"></span>未知 <b class="tabular">{{ exposure.unknown }}</b>
+        </span>
+      </template>
+      <span v-else class="expo-item">
+        防火墙信息不可用（{{
+          fw.needRoot ? "需要 root" : fw.active ? "认不出规则" : "未启用"
+        }}），<b class="tabular">{{ all.length }}</b>
+        个监听端口的放行情况未知
+      </span>
+      <!-- 高危放摘要行里，别塞进上面那排胶囊：窄面板里它会被横向滚出可视区 -->
+      <button
+        v-if="exposure.risky.length"
+        class="expo-btn"
+        :class="{ on: filter === 'risky' }"
+        :title="`对外监听且被放行的敏感端口：${exposure.risky.map((p) => p.port).join(', ')}（点一下只看它们）`"
+        @click="filter = filter === 'risky' ? 'all' : 'risky'"
+      >
+        <ShieldAlert :size="11" :stroke-width="1.6" />
+        高危 <b class="tabular">{{ exposure.risky.length }}</b>
       </button>
     </div>
 
@@ -308,6 +350,54 @@ watch(
   background: var(--c-accent-soft);
   color: var(--c-accent);
   font-weight: 600;
+}
+
+/* 高危胶囊：平时只有一只，用危险色把它从摘要里挑出来；选中后整行只留它 */
+.seg-warn {
+  color: var(--c-danger);
+}
+.seg-warn.on {
+  background: var(--c-bg-active);
+  color: var(--c-danger);
+}
+
+/* 暴露面摘要：一行小字，四个分桶；放不下就折行，不横向滚 */
+.expo {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+  padding: 1px var(--pad-panel-x) 3px;
+  font-size: var(--fs-11);
+  color: var(--c-text-secondary);
+}
+.expo-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.expo-item b {
+  font-weight: 600;
+  color: var(--c-text-primary);
+}
+.expo-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-11);
+  color: var(--c-danger);
+  background: var(--c-danger-soft);
+}
+.expo-btn b {
+  font-weight: 600;
+}
+.expo-btn.on {
+  box-shadow: inset 0 0 0 1px var(--c-danger);
 }
 
 .seg-ico {

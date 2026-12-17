@@ -8,7 +8,8 @@
 import { computed, ref, watch } from "vue";
 
 import { store } from "../store";
-import { groupTree } from "../utils/groups";
+import { useCollapsedGroups } from "./useCollapsedGroups";
+import { allGroupPaths, groupTree } from "../utils/groups";
 import type { SessionMeta } from "../types";
 
 /** 「最近连接」伪筛选项：不在真实分组树里，由成功连接时记录的顺序推导 */
@@ -34,15 +35,22 @@ export function useHostTree() {
     return m;
   });
 
-  /** 收起的目录路径；空集合就是全展开 */
-  const collapsed = ref<Set<string>>(new Set());
+  /** 收起的目录路径；空集合就是全展开（落 localStorage，见 useCollapsedGroups） */
+  const { collapsed, toggle: toggleCollapsed, prune } = useCollapsedGroups("board");
 
   function toggleNode(path: string) {
-    const next = new Set(collapsed.value);
-    if (next.has(path)) next.delete(path);
-    else next.add(path);
-    collapsed.value = next;
+    toggleCollapsed(path);
   }
+
+  // 落盘的路径可能是早就删掉的目录：等会话真加载完，再按当前树剪一次
+  watch(
+    [() => store.sessionsLoaded, tree],
+    () => {
+      if (!store.sessionsLoaded) return;
+      prune(allGroupPaths(store.sessions, store.emptyGroups));
+    },
+    { immediate: true }
+  );
 
   // 最近连接清空（会话全被删了）时，「最近连接」这个筛选项也没了，退回全部
   watch(recentSessions, (list) => {

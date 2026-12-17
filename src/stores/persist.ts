@@ -485,6 +485,53 @@ export function writeGroupOrder(order: Record<string, string[]>) {
   }
 }
 
+const KEY_COLLAPSED = "coreterm.collapsedGroups";
+
+/** 两个界面各存一份：左列那棵树与主机库的表格是两种用途，共用一个集合会互相打扰 */
+export interface CollapsedGroups {
+  /** 主机库分组表格里收起的路径 */
+  board: string[];
+  /** 左列窄树里收起的路径（`__recent__` 这个伪分组也算） */
+  tree: string[];
+}
+
+function cleanPaths(list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  const out = new Set<string>();
+  for (const v of list) {
+    if (typeof v === "string" && v !== "") out.add(v);
+  }
+  return [...out];
+}
+
+/**
+ * 收起的目录路径。
+ *
+ * 这里只存路径不存层级：分组本来就是个 `/` 分隔的字符串，路径没了自然对不上；
+ * 已删除的目录由调用方在写回前用当前树剪掉（见 useCollapsedGroups 的 prune），
+ * 免得一份 localStorage 越滚越长。
+ */
+export function readCollapsedGroups(): CollapsedGroups {
+  try {
+    const raw = localStorage.getItem(KEY_COLLAPSED);
+    if (!raw) return { board: [], tree: [] };
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return { board: [], tree: [] };
+    const o = parsed as Record<string, unknown>;
+    return { board: cleanPaths(o.board), tree: cleanPaths(o.tree) };
+  } catch {
+    return { board: [], tree: [] };
+  }
+}
+
+export function writeCollapsedGroups(v: CollapsedGroups) {
+  try {
+    localStorage.setItem(KEY_COLLAPSED, JSON.stringify({ board: v.board, tree: v.tree }));
+  } catch {
+    // 忽略
+  }
+}
+
 // ---------------------------------------------------------------- 事件日志
 
 const KEY_LOGS = "coreterm.logs";

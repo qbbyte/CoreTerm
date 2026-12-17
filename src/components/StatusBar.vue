@@ -37,7 +37,6 @@ const speed = computed(() => {
 
 /** SFTP 真实状态取代原来永远为空的延迟占位 */
 const sftpLabel = computed(() => {
-  if (store.conn.status !== "online") return "SFTP —";
   switch (store.sftp.status) {
     case "ready":
       return "SFTP 就绪";
@@ -49,6 +48,14 @@ const sftpLabel = computed(() => {
       return "SFTP —";
   }
 });
+
+/**
+ * 状态栏只放「此刻有信息量」的东西。
+ * 没连上时右侧四项（SFTP / 字符集 / 尺寸 / 速度）本来全是「—」，四个破折号并排
+ * 既占地方又没得读，索性整组不渲染，底栏只剩左边那句「未连接」。
+ */
+const online = computed(() => store.conn.status === "online");
+const hasTraffic = computed(() => speed.value !== "—");
 
 /** 当前标签的会话，标签 id 就是会话 id；临时会话与本地终端也要能查到 */
 const activeSession = computed(() =>
@@ -104,39 +111,43 @@ function pickEncoding(id: string) {
         <span class="host-name tabular">{{ hostLabel }}</span>
       </span>
     </template>
-    <span class="sep"></span>
-    <span class="item">{{ sftpLabel }}</span>
+    <template v-if="online">
+      <span class="sep"></span>
+      <span class="item">{{ sftpLabel }}</span>
+    </template>
     <span class="grow"></span>
-    <div v-if="activeSession" class="enc-wrap">
-      <button
-        class="item enc-btn"
-        :class="{ 'enc-off': store.conn.status !== 'online' }"
-        :title="`终端字符集：${encodingLabel(enc)}（点击切换，只影响之后收到的输出）`"
-        @click="encOpen = !encOpen"
-      >
-        {{ encodingLabel(enc) }}
-      </button>
-      <template v-if="encOpen">
-        <div class="enc-mask" @click="encOpen = false"></div>
-        <div class="enc-pop">
-          <button
-            v-for="e in TERM_ENCODINGS"
-            :key="e.id"
-            class="enc-opt"
-            :class="{ 'enc-cur': e.id === enc }"
-            @click="pickEncoding(e.id)"
-          >
-            <span>{{ e.label }}</span>
-            <Check v-if="e.id === enc" :size="11" :stroke-width="2" />
-          </button>
-        </div>
-      </template>
-    </div>
-    <span v-else class="item">—</span>
-    <span class="sep"></span>
-    <span class="item">{{ store.conn.status === "online" ? store.conn.term : "—" }}</span>
-    <span class="sep"></span>
-    <span class="item tabular">{{ speed }}</span>
+    <template v-if="online">
+      <div v-if="activeSession" class="enc-wrap">
+        <button
+          class="item enc-btn"
+          :title="`终端字符集：${encodingLabel(enc)}（点击切换，只影响之后收到的输出）`"
+          @click="encOpen = !encOpen"
+        >
+          {{ encodingLabel(enc) }}
+        </button>
+        <template v-if="encOpen">
+          <div class="enc-mask" @click="encOpen = false"></div>
+          <div class="enc-pop">
+            <button
+              v-for="e in TERM_ENCODINGS"
+              :key="e.id"
+              class="enc-opt"
+              :class="{ 'enc-cur': e.id === enc }"
+              @click="pickEncoding(e.id)"
+            >
+              <span>{{ e.label }}</span>
+              <Check v-if="e.id === enc" :size="11" :stroke-width="2" />
+            </button>
+          </div>
+        </template>
+      </div>
+      <span class="sep"></span>
+      <span class="item">{{ store.conn.term }}</span>
+    </template>
+    <template v-if="hasTraffic">
+      <span class="sep"></span>
+      <span class="item tabular">{{ speed }}</span>
+    </template>
     <span v-if="sysHint" class="sys-wrap">
       <span class="sep"></span>
       <button class="item sys-hint tabular" title="打开资源监控" @click="openSysPanel()">
@@ -206,10 +217,6 @@ function pickEncoding(id: string) {
 .enc-btn:hover {
   background: var(--c-bg-hover);
   color: var(--c-accent);
-}
-/* 没连上时这个值只代表"下次连上用哪个"，淡一档 */
-.enc-off {
-  color: var(--c-text-tertiary);
 }
 .enc-mask {
   position: fixed;

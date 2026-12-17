@@ -6,7 +6,11 @@
  * 这里只管「切机器」和「拖进拖出分组」，一行一台机器，宽度只有 212–300px；
  * 编辑地址、私钥、代理、转发这些事仍在主机库里做（树里给个铅笔按钮跳过去）。
  *
- * 折叠状态是组件内状态，不落盘：树是用来切机器的，下次打开全部展开更容易找东西。
+ * 折叠状态存在 localStorage（composables/useCollapsedGroups，键 coreterm.collapsedGroups）：
+ * 收起一个大组再切视图、重开窗口时还是收着的；目录被删掉后那条记录会被剪掉。
+ *
+ * 行是虚拟滚动的：只挂视口附近的行（固定 24px 行高才能直接算下标），
+ * 几千台机器也不会往 DOM 里塞几千个带图标的节点。
  *
  * 键盘：Tab 进树 → ↑↓ 走行，→ 展开 / 进子级，← 收起 / 回父级，Enter 连接或展开，
  * F2 编辑当前主机。用 roving tabindex：焦点始终落在某一行上，Tab 不会在几百行里
@@ -43,7 +47,8 @@ import {
   toggleStar,
 } from "../store";
 import { useHostDrag } from "../composables/useHostDrag";
-import { groupTree } from "../utils/groups";
+import { useCollapsedGroups } from "../composables/useCollapsedGroups";
+import { allGroupPaths, groupTree } from "../utils/groups";
 import { hostRows, recentRows, type HostRow } from "../utils/hostTree";
 import type { SessionMeta } from "../types";
 
@@ -56,13 +61,23 @@ const emit = defineEmits<{
 const RECENT_KEY = "__recent__";
 
 const q = ref("");
-const collapsed = ref<Set<string>>(new Set());
+const { collapsed, toggle: togglePath, prune } = useCollapsedGroups("tree");
 
 const tree = computed(() => groupTree(store.sessions, store.emptyGroups, store.groupOrder));
 const rows = computed(() => hostRows(store.sessions, tree.value, collapsed.value, q.value));
 const recent = computed(() => recentRows(store.sessions, store.ui.recent, 5));
 const searching = computed(() => q.value.trim().length > 0);
 const recentOpen = computed(() => !collapsed.value.has(RECENT_KEY));
+
+/* 落盘的路径可能对应早就删掉的目录：等会话真加载完，再按当前树剪一次 */
+watch(
+  [() => store.sessionsLoaded, tree],
+  () => {
+    if (!store.sessionsLoaded) return;
+    prune([RECENT_KEY, ...allGroupPaths(store.sessions, store.emptyGroups)]);
+  },
+  { immediate: true }
+);
 
 const { hoverPath, ghost, beginPress, isClickAfterDrag } = useHostDrag();
 
@@ -72,10 +87,7 @@ function indent(depth: number): string {
 }
 
 function toggle(path: string) {
-  const next = new Set(collapsed.value);
-  if (next.has(path)) next.delete(path);
-  else next.add(path);
-  collapsed.value = next;
+  togglePath(path);
 }
 
 function connect(s: SessionMeta) {
@@ -169,6 +181,108 @@ const navItems = computed<NavItem[]>(() => {
 const bodyEl = ref<HTMLElement | null>(null);
 const activeKey = ref("");
 
+// ---------------------------------------------------------------- 虚拟滚动
+
+/**
+ * 树里可能有几千台机器（600 台就已经是 14400px 的面板），每行还带图标、铅笔按钮、
+ * 右键菜单和拖拽落点 —— 全量渲染时 hover 命中与 v-for diff 都会跟着行数涨。
+ * 所以只渲染视口上下各 OVERSCAN 行。
+ *
+ * 行高固定 24px 才敢直接拿偏移算下标；一旦某个行变成可变高，这条捷径就废了
+ * （主机库那张表行高 34 / 44 两种，用的是 utils/virtual.ts 的变高版本）。
+ */
+const ROW_H = 24;
+/** .ht-body 的 padding-top：滚动内容从这里往下开始 */
+const PAD_TOP = 4;
+const OVERSCAN = 8;
+
+type DispRow =
+  | { tag: "recentGroup"; k: string }
+  | { tag: "recentHost"; k: string; session: SessionMeta }
+  | { tag: "row"; k: string; row: HostRow };
+
+/**
+ * 「最近连接」与主树拍平成同一条序列：窗口、键盘下标、行偏移共用一套坐标，
+ * 不用为伪分组再算一次偏移。
+ */
+const dispRows = computed<DispRow[]>(() => {
+  const list: DispRow[] = [];
+  if (!searching.value && recent.value.length) {
+    list.push({ tag: "recentGroup", k: `g:${RECENT_KEY}` });
+    if (recentOpen.value) {
+      for (const s of recent.value) list.push({ tag: "recentHost", k: `r:${s.id}`, session: s });
+    }
+  }
+  for (const r of rows.value) {
+    list.push({ tag: "row", k: r.type === "group" ? `g:${r.key}` : `h:${r.key}`, row: r });
+  }
+  return list;
+});
+
+/** 新建目录的输入行在序列之上，也要占一行高 */
+const headH = computed(() => (creating.value ? ROW_H : 0));
+
+const scrollTop = ref(0);
+const viewH = ref(0);
+
+const totalH = computed(() => headH.value + dispRows.value.length * ROW_H);
+
+/** 窗口起点：允许为空，留给首帧（还没量到高度时整棵渲染） */
+const winStart = computed(() => {
+  const n = dispRows.value.length;
+  if (!viewH.value) return 0;
+  const first = scrollTop.value - PAD_TOP - headH.value;
+  return Math.max(0, Math.min(n, Math.floor(first / ROW_H) - OVERSCAN));
+});
+
+const winEnd = computed(() => {
+  const n = dispRows.value.length;
+  // 量不到高度（首帧、面板被 display:none 收起来）时只挂开头 60 行：
+  // 铺得满一屏，又不会因为「高度未知」把几千行全塞进 DOM；量到后立刻按真实视口重算
+  if (!viewH.value) return Math.min(n, 60);
+  const first = scrollTop.value - PAD_TOP - headH.value;
+  return Math.max(0, Math.min(n, Math.ceil((first + viewH.value) / ROW_H) + OVERSCAN));
+});
+
+const winRows = computed(() => dispRows.value.slice(winStart.value, winEnd.value));
+const winTop = computed(() => headH.value + winStart.value * ROW_H);
+
+/** 第 i 行的顶边（相对滚动内容原点，含 padding-top） */
+function rowTop(i: number): number {
+  return PAD_TOP + headH.value + i * ROW_H;
+}
+
+let ro: ResizeObserver | null = null;
+
+function measure() {
+  viewH.value = bodyEl.value?.clientHeight ?? 0;
+}
+
+function onBodyScroll() {
+  scrollTop.value = bodyEl.value?.scrollTop ?? 0;
+}
+
+/**
+ * 键盘走到视口外的行时先把滚动条挪过去。
+ * 直接写 scrollTop 而不是 scrollIntoView：目标行还没渲染，没有元素可滚；
+ * 写完立刻读回真实值（浏览器会夹到合法范围）并同步进 ref，免得等 scroll 事件
+ * 才重算窗口、下一帧仍然找不到 DOM。
+ */
+function revealRow(i: number) {
+  const body = bodyEl.value;
+  if (!body || i < 0) return;
+  const top = rowTop(i);
+  const bottom = top + ROW_H;
+  if (top - PAD_TOP < body.scrollTop) {
+    body.scrollTop = Math.max(0, top - PAD_TOP);
+  } else if (bottom > body.scrollTop + body.clientHeight) {
+    body.scrollTop = bottom - body.clientHeight;
+  } else {
+    return;
+  }
+  scrollTop.value = body.scrollTop;
+}
+
 /** 不写属性选择器：目录名里带引号或斜杠时 `[data-k="…"]` 会失效，逐个比 dataset 更稳 */
 function rowEl(key: string): HTMLElement | null {
   const body = bodyEl.value;
@@ -181,11 +295,17 @@ function rowEl(key: string): HTMLElement | null {
 
 async function focusRow(key: string) {
   activeKey.value = key;
+  const at = navItems.value.findIndex((it) => it.key === key);
+  if (at >= 0) revealRow(at);
   await nextTick();
-  const el = rowEl(key);
+  let el = rowEl(key);
+  // 窗口重算晚一帧时再等一次，别让焦点落在容器上、下一次按键从头开始
+  if (!el) {
+    await nextTick();
+    el = rowEl(key);
+  }
   if (!el) return;
   el.focus({ preventScroll: true });
-  el.scrollIntoView({ block: "nearest" });
 }
 
 /** Tab 进树时把焦点从容器挪到「上次那一行」（没有就从第一行开始） */
@@ -425,6 +545,11 @@ function beginCreate(parent = "") {
   createParent.value = parent;
   createText.value = "";
   creating.value = true;
+  // 输入行固定在内容顶部：滚到别处时右键「新建分组」不该把输入框建在看不见的地方
+  if (bodyEl.value) {
+    bodyEl.value.scrollTop = 0;
+    scrollTop.value = 0;
+  }
   void nextTick(() => createEl.value?.focus());
 }
 
@@ -485,6 +610,12 @@ onMounted(() => {
   window.addEventListener("keydown", onDocKeydown, true);
   window.addEventListener("resize", closeMenu);
   window.addEventListener("scroll", closeMenu, true);
+  // 视口高度变了（拖分隔条、收左列、窗口缩放）要重算窗口
+  measure();
+  if (bodyEl.value) {
+    ro = new ResizeObserver(measure);
+    ro.observe(bodyEl.value);
+  }
 });
 
 onBeforeUnmount(() => {
@@ -492,6 +623,8 @@ onBeforeUnmount(() => {
   window.removeEventListener("keydown", onDocKeydown, true);
   window.removeEventListener("resize", closeMenu);
   window.removeEventListener("scroll", closeMenu, true);
+  ro?.disconnect();
+  ro = null;
 });
 </script>
 
@@ -528,125 +661,143 @@ onBeforeUnmount(() => {
       aria-label="会话树"
       @focus="onBodyFocus"
       @keydown="onBodyKeydown"
+      @scroll.passive="onBodyScroll"
       @contextmenu.self.prevent="openBlankMenu"
     >
-      <!-- 新建分组：就地输入，回车建出来；右键目录进来时父路径已经定住 -->
-      <div v-if="creating" class="ht-newgroup">
-        <FolderPlus :size="12" :stroke-width="1.5" class="ht-ico" />
-        <span v-if="createParent" class="hg-prefix">{{ createParent }}/</span>
-        <input
-          ref="createEl"
-          v-model="createText"
-          class="hg-input"
-          placeholder="目录名，可用 / 分层"
-          spellcheck="false"
-          @keydown.enter.prevent="commitCreate"
-          @keydown.esc.prevent="creating = false"
-          @blur="commitCreate"
-        />
-      </div>
-
-      <!-- 最近连接：结构之外的一条捷径，没有最近记录时整块不出现 -->
-      <template v-if="!searching && recent.length">
-        <div
-          class="ht-row group"
-          :class="{ closed: !recentOpen }"
-          :data-k="`g:${RECENT_KEY}`"
-          role="treeitem"
-          tabindex="-1"
-          aria-level="1"
-          :aria-expanded="recentOpen"
-          @click="onGroupClick($event, RECENT_KEY)"
-          @contextmenu.prevent.stop
-        >
-          <ChevronRight class="ht-caret" :size="12" :stroke-width="2" />
-          <FolderOpen :size="13" :stroke-width="1.5" class="ht-ico" />
-          <span class="ht-name">最近连接</span>
-          <span class="ht-count tabular">{{ recent.length }}</span>
-        </div>
-        <template v-if="recentOpen">
-          <div
-            v-for="s in recent"
-            :key="`r-${s.id}`"
-            class="ht-row host"
-            :class="{ on: store.activeTab === s.id }"
-            :style="{ paddingLeft: indent(1) }"
-            :title="`${s.user}@${s.host}`"
-            :data-k="`r:${s.id}`"
-            role="treeitem"
-            tabindex="-1"
-            aria-level="2"
-            :aria-selected="store.activeTab === s.id"
-            @click="onHostClick($event, s)"
-            @contextmenu.prevent.stop="openHostMenu($event, s)"
-          >
-            <span class="ht-dot" :class="tabState(s.id)"></span>
-            <OsIcon v-if="s.kind !== 'local'" :os="s.os" :distro="s.osDistro" :size="13" />
-            <Terminal v-else :size="13" :stroke-width="1.5" class="ht-ico" />
-            <span class="ht-name">{{ s.name }}</span>
-            <button class="ht-edit" title="编辑这台主机" @click.stop="edit(s)">
-              <Pencil :size="12" :stroke-width="1.5" />
-            </button>
-          </div>
-        </template>
-      </template>
-
-      <div
-        v-for="r in rows"
-        :key="`${r.type}-${r.key}`"
-        class="ht-row"
-        :class="rowClass(r)"
-        :style="{ paddingLeft: indent(r.depth) }"
-        :data-k="r.type === 'group' ? `g:${r.key}` : `h:${r.key}`"
-        :data-drop="r.type === 'group' ? 'group' : undefined"
-        :data-drop-path="r.type === 'group' ? r.key : undefined"
-        role="treeitem"
-        tabindex="-1"
-        :aria-level="r.depth + 1"
-        :aria-expanded="r.type === 'group' && r.kids ? !r.closed : undefined"
-        :aria-selected="r.type === 'host' ? store.activeTab === r.key : undefined"
-        :title="r.type === 'host' && r.session ? `${r.session.user}@${r.session.host}` : r.label"
-        @mousedown="
-          beginPress(
-            $event,
-            r.type === 'host' && r.session
-              ? { kind: 'session', id: r.session.id, label: r.session.name }
-              : { kind: 'group', path: r.key }
-          )
-        "
-        @click="
-          r.type === 'group'
-            ? onGroupClick($event, r.key)
-            : r.session && onHostClick($event, r.session)
-        "
-        @contextmenu.prevent.stop="
-          r.type === 'group'
-            ? openGroupMenu($event, r.key, r.count ?? 0, !!r.kids)
-            : r.session && openHostMenu($event, r.session)
-        "
-      >
-        <template v-if="r.type === 'group'">
-          <ChevronRight v-if="r.kids" class="ht-caret" :size="12" :stroke-width="2" />
-          <span v-else class="ht-caret-gap"></span>
-          <Folder v-if="r.closed || !r.kids" :size="13" :stroke-width="1.5" class="ht-ico" />
-          <FolderOpen v-else :size="13" :stroke-width="1.5" class="ht-ico" />
-          <span class="ht-name">{{ r.label }}</span>
-          <span v-if="r.count" class="ht-count tabular">{{ r.count }}</span>
-        </template>
-        <template v-else-if="r.session">
-          <span class="ht-dot" :class="tabState(r.key)"></span>
-          <OsIcon
-            v-if="r.session.kind !== 'local'"
-            :os="r.session.os"
-            :distro="r.session.osDistro"
-            :size="13"
+      <!-- 只有视口附近的行真的挂到 DOM 上：spacer 撑出总高度，窗口用 transform 挪 -->
+      <div class="ht-spacer" :style="{ height: `${totalH}px` }">
+        <!-- 新建分组：就地输入，回车建出来；右键目录进来时父路径已经定住 -->
+        <div v-if="creating" class="ht-newgroup">
+          <FolderPlus :size="12" :stroke-width="1.5" class="ht-ico" />
+          <span v-if="createParent" class="hg-prefix">{{ createParent }}/</span>
+          <input
+            ref="createEl"
+            v-model="createText"
+            class="hg-input"
+            placeholder="目录名，可用 / 分层"
+            spellcheck="false"
+            @keydown.enter.prevent="commitCreate"
+            @keydown.esc.prevent="creating = false"
+            @blur="commitCreate"
           />
-          <Terminal v-else :size="13" :stroke-width="1.5" class="ht-ico" />
-          <span class="ht-name">{{ r.label }}</span>
-          <button class="ht-edit" title="编辑这台主机" @click.stop="edit(r.session!)">
-            <Pencil :size="12" :stroke-width="1.5" />
-          </button>
-        </template>
+        </div>
+
+        <div class="ht-win" :style="{ transform: `translateY(${winTop}px)` }">
+          <template v-for="d in winRows" :key="d.k">
+            <!-- 最近连接：结构之外的一条捷径，没有最近记录时整块不出现 -->
+            <div
+              v-if="d.tag === 'recentGroup'"
+              class="ht-row group"
+              :class="{ closed: !recentOpen }"
+              :data-k="`g:${RECENT_KEY}`"
+              role="treeitem"
+              tabindex="-1"
+              aria-level="1"
+              :aria-expanded="recentOpen"
+              @click="onGroupClick($event, RECENT_KEY)"
+              @contextmenu.prevent.stop
+            >
+              <ChevronRight class="ht-caret" :size="12" :stroke-width="2" />
+              <FolderOpen :size="13" :stroke-width="1.5" class="ht-ico" />
+              <span class="ht-name">最近连接</span>
+              <span class="ht-count tabular">{{ recent.length }}</span>
+            </div>
+
+            <div
+              v-else-if="d.tag === 'recentHost'"
+              class="ht-row host"
+              :class="{ on: store.activeTab === d.session.id }"
+              :style="{ paddingLeft: indent(1) }"
+              :title="`${d.session.user}@${d.session.host}`"
+              :data-k="`r:${d.session.id}`"
+              role="treeitem"
+              tabindex="-1"
+              aria-level="2"
+              :aria-selected="store.activeTab === d.session.id"
+              @click="onHostClick($event, d.session)"
+              @contextmenu.prevent.stop="openHostMenu($event, d.session)"
+            >
+              <span class="ht-dot" :class="tabState(d.session.id)"></span>
+              <OsIcon
+                v-if="d.session.kind !== 'local'"
+                :os="d.session.os"
+                :distro="d.session.osDistro"
+                :size="13"
+              />
+              <Terminal v-else :size="13" :stroke-width="1.5" class="ht-ico" />
+              <span class="ht-name">{{ d.session.name }}</span>
+              <button class="ht-edit" title="编辑这台主机" @click.stop="edit(d.session)">
+                <Pencil :size="12" :stroke-width="1.5" />
+              </button>
+            </div>
+
+            <div
+              v-else
+              class="ht-row"
+              :class="rowClass(d.row)"
+              :style="{ paddingLeft: indent(d.row.depth) }"
+              :data-k="d.k"
+              :data-drop="d.row.type === 'group' ? 'group' : undefined"
+              :data-drop-path="d.row.type === 'group' ? d.row.key : undefined"
+              role="treeitem"
+              tabindex="-1"
+              :aria-level="d.row.depth + 1"
+              :aria-expanded="d.row.type === 'group' && d.row.kids ? !d.row.closed : undefined"
+              :aria-selected="d.row.type === 'host' ? store.activeTab === d.row.key : undefined"
+              :title="
+                d.row.type === 'host' && d.row.session
+                  ? `${d.row.session.user}@${d.row.session.host}`
+                  : d.row.label
+              "
+              @mousedown="
+                beginPress(
+                  $event,
+                  d.row.type === 'host' && d.row.session
+                    ? { kind: 'session', id: d.row.session.id, label: d.row.session.name }
+                    : { kind: 'group', path: d.row.key }
+                )
+              "
+              @click="
+                d.row.type === 'group'
+                  ? onGroupClick($event, d.row.key)
+                  : d.row.session && onHostClick($event, d.row.session)
+              "
+              @contextmenu.prevent.stop="
+                d.row.type === 'group'
+                  ? openGroupMenu($event, d.row.key, d.row.count ?? 0, !!d.row.kids)
+                  : d.row.session && openHostMenu($event, d.row.session)
+              "
+            >
+              <template v-if="d.row.type === 'group'">
+                <ChevronRight v-if="d.row.kids" class="ht-caret" :size="12" :stroke-width="2" />
+                <span v-else class="ht-caret-gap"></span>
+                <Folder
+                  v-if="d.row.closed || !d.row.kids"
+                  :size="13"
+                  :stroke-width="1.5"
+                  class="ht-ico"
+                />
+                <FolderOpen v-else :size="13" :stroke-width="1.5" class="ht-ico" />
+                <span class="ht-name">{{ d.row.label }}</span>
+                <span v-if="d.row.count" class="ht-count tabular">{{ d.row.count }}</span>
+              </template>
+              <template v-else-if="d.row.session">
+                <span class="ht-dot" :class="tabState(d.row.key)"></span>
+                <OsIcon
+                  v-if="d.row.session.kind !== 'local'"
+                  :os="d.row.session.os"
+                  :distro="d.row.session.osDistro"
+                  :size="13"
+                />
+                <Terminal v-else :size="13" :stroke-width="1.5" class="ht-ico" />
+                <span class="ht-name">{{ d.row.label }}</span>
+                <button class="ht-edit" title="编辑这台主机" @click.stop="edit(d.row.session!)">
+                  <Pencil :size="12" :stroke-width="1.5" />
+                </button>
+              </template>
+            </div>
+          </template>
+        </div>
       </div>
 
       <div v-if="!rows.length" class="ht-empty">
@@ -811,8 +962,23 @@ onBeforeUnmount(() => {
   border-radius: var(--r-xs);
 }
 
+/* 虚拟滚动：spacer 撑总高，窗口靠 transform 挪，行本身不参与布局计算 */
+.ht-spacer {
+  position: relative;
+}
+.ht-win {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+}
+
 /* 新建分组：一行输入，父路径只读地摆在前面 */
 .ht-newgroup {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
   display: flex;
   align-items: center;
   gap: 4px;
