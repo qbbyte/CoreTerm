@@ -515,6 +515,13 @@ watch(
       :busy="busy"
       :hidden="!!sessionId"
       :local-shell="meta?.kind === 'local' ? (meta.name ?? '') : ''"
+      :container-label="
+        meta?.kind === 'container'
+          ? `容器 · ${meta.containerName ?? meta.name}${
+              meta.containerHostName ? ` @ ${meta.containerHostName}` : ''
+            }`
+          : ''
+      "
       @connect="connect()"
       @toggle-remember="toggleRemember"
       @toggle-remember-pass="toggleRememberPass"
@@ -618,7 +625,10 @@ watch(
     />
 
     <!-- 空状态：本标签尚未连接（本地终端启动中不显示，避免闪一句"去连接"） -->
-    <TerminalEmptyState v-if="!sessionId && meta?.kind !== 'local'" :has-meta="!!meta" />
+    <TerminalEmptyState
+      v-if="!sessionId && meta?.kind !== 'local' && meta?.kind !== 'container'"
+      :has-meta="!!meta"
+    />
 
     <!-- 首次连接 TOFU 确认 / 指纹变化阻断 -->
     <HostKeyDialogs

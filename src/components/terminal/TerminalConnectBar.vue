@@ -17,8 +17,10 @@ withDefaults(
     hidden: boolean;
     /** 本地终端：非空时只显示 shell 名与启动按钮，不出主机 / 密码输入框 */
     localShell?: string;
+    /** 容器会话：非空时显示「容器 · 名字 @ 宿主机」，只有重进按钮 */
+    containerLabel?: string;
   }>(),
-  { localShell: "" }
+  { localShell: "", containerLabel: "" }
 );
 
 const emit = defineEmits<{ connect: []; toggleRemember: []; toggleRememberPass: [] }>();
@@ -26,7 +28,14 @@ const emit = defineEmits<{ connect: []; toggleRemember: []; toggleRememberPass: 
 
 <template>
   <div class="connect-bar" :class="{ 'connect-bar-hidden': hidden }">
-    <template v-if="localShell">
+    <template v-if="containerLabel">
+      <span class="f f-agent">{{ containerLabel }}</span>
+      <span class="grow"></span>
+      <button class="btn-primary btn-tiny" :disabled="busy" @click="emit('connect')">
+        {{ busy ? "进入中…" : "重进" }}
+      </button>
+    </template>
+    <template v-else-if="localShell">
       <span class="f f-agent">本机 · {{ localShell }}</span>
       <span class="grow"></span>
       <button class="btn-primary btn-tiny" :disabled="busy" @click="emit('connect')">

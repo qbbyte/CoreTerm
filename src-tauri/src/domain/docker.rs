@@ -9,15 +9,21 @@
 //! - **不在 docker 组** —— 普通用户读 socket 会 `permission denied`，这是最常见的一种，
 //!   单独说清楚（`sudo usermod -aG docker $USER` 后要重新登录）。
 //!
-//! 这一版**不提供**「进容器」：那要开一条跑 `docker exec -it sh` 的 PTY 会话，
-//! 属于终端侧的改造，不是这一页能顺手加的。要看就 `docker exec -it <名字> sh`。
+//! 这一版**提供**「进容器」，但只到「开一条跑 `docker exec -it <名字> <shell>` 的
+//! PTY 通道」这一步：容器会话与宿主机会话共用同一条 SSH 连接（见
+//! [`ssh::open_exec_session`]），不重新认证。容器内没有 SFTP —— 那边的
+//! `sftp subsystem` 不存在，文件仍在宿主机上，要看文件就切回宿主机会话。
+//!
+//! 交互 shell 先探测再用：distroless / scratch 镜像里 `sh` / `bash` 都没有，
+//! 直接把 docker 的报错糊到终端里既难懂又难查，所以先跑一次 `-c 'echo …'` 探路。
 
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::config::{CHECKUP_TIMEOUT, DOCKER_LOG_TIMEOUT};
-use crate::domain::ssh::{exec_collect, SshState};
+use crate::config::{CHECKUP_TIMEOUT, DOCKER_EXEC_TIMEOUT, DOCKER_LOG_TIMEOUT, TERM_TYPE};
+use crate::domain::ssh::{self, exec_collect, SshState};
 use crate::error::AppResult;
+use crate::events::EventSink;
 
 /// 最多列多少个：`docker ps -a` 在一些构建机上有几百个历史容器
 const LIMIT: usize = 80;
@@ -149,6 +155,127 @@ pub(crate) async fn logs(
     exec_collect(state, id, &cmd, DOCKER_LOG_TIMEOUT).await
 }
 
+/// 进容器时依次尝试的交互 shell。两个都没有就让用户去命令行 ——
+/// distroless / scratch 镜像本来就没有 shell，硬塞一个 `sh` 只会得到一句看不懂的报错。
+const SHELLS: [&str; 2] = ["sh", "bash"];
+
+/// 探测用的标记：出现在输出里就说明这个 shell 能起来
+const SHELL_MARK: &str = "coreterm-shell-ok";
+
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecOpened {
+    /// 新开的 PTY 会话 id（容器会话），与宿主机会话 id 不同
+    pub session_id: String,
+    /// 实际用上的 shell
+    pub shell: String,
+}
+
+/// 容器名只放行安全字符再拼命令：这条命令是拼出来的，不能给用户一个注入口
+fn safe_container(container: &str) -> AppResult<String> {
+    let safe: String = container
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':' | '/'))
+        .collect();
+    if safe.is_empty() {
+        return Err("容器名不合法".into());
+    }
+    Ok(safe)
+}
+
+/// 探测命令：不需要 PTY，跑通只回一行标记
+fn probe_command(container: &str, shell: &str) -> String {
+    format!("docker exec {container} {shell} -c 'echo {SHELL_MARK}' 2>&1")
+}
+
+/// 真正进容器的命令。`-i -t` 两件都要：没有 `-t` 交互 shell 不会有提示符与行编辑。
+fn exec_command(container: &str, shell: &str) -> String {
+    format!("docker exec -i -t -e TERM={TERM_TYPE} {container} {shell}")
+}
+
+/// 两个 shell 都起不来时，把 docker 的原始输出翻成一句能用的话。
+fn exec_failure(output: &str) -> String {
+    let lower = output.to_lowercase();
+    if lower.contains("is not running") {
+        return "容器没在运行：先 docker start（或 restart）再进".to_string();
+    }
+    if lower.contains("permission denied") {
+        return "当前账号没有 docker 权限（不在 docker 组）：sudo usermod -aG docker $USER 后重新登录"
+            .to_string();
+    }
+    if lower.contains("no such container") {
+        return "容器已经不在了，刷新列表再看看".to_string();
+    }
+    if lower.contains("no such file") || lower.contains("executable file not found") {
+        return "这个镜像里既没有 sh 也没有 bash（distroless / scratch 常见），没有可用的交互 shell"
+            .to_string();
+    }
+    let last = output
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim();
+    if last.is_empty() {
+        "进不去容器：docker exec 没有输出，原因未知".to_string()
+    } else {
+        format!("进不去容器：{last}")
+    }
+}
+
+/// 挑一个能起来的 shell。
+///
+/// # Errors
+///
+/// 会话已断开、通道打不开，或两个 shell 都起不来（原因见 [`exec_failure`]）。
+async fn pick_shell(state: &SshState, id: &str, container: &str) -> AppResult<&'static str> {
+    let mut last = String::new();
+    for shell in SHELLS {
+        let out = exec_collect(
+            state,
+            id,
+            &probe_command(container, shell),
+            DOCKER_EXEC_TIMEOUT,
+        )
+        .await?;
+        if out.contains(SHELL_MARK) {
+            return Ok(shell);
+        }
+        last = out;
+    }
+    Err(exec_failure(&last).into())
+}
+
+/// 进容器：在宿主机会话的连接上开一条跑 `docker exec -it` 的 PTY 通道。
+///
+/// # Errors
+///
+/// 宿主机会话不存在、容器名不合法、没有可用 shell，或通道打不开。
+pub(crate) async fn exec_open(
+    sink: std::sync::Arc<dyn EventSink>,
+    state: &SshState,
+    host_id: &str,
+    container: &str,
+    cols: u32,
+    rows: u32,
+) -> AppResult<ExecOpened> {
+    let safe = safe_container(container)?;
+    let shell = pick_shell(state, host_id, &safe).await?;
+    let session_id = ssh::open_exec_session(
+        sink,
+        state,
+        host_id,
+        &exec_command(&safe, shell),
+        cols,
+        rows,
+    )
+    .await?;
+    Ok(ExecOpened {
+        session_id,
+        shell: shell.to_string(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,5 +320,32 @@ mod tests {
         let junk = format!("WARNING: something\n{TWO}not json\n");
         let got = parse_list(&junk);
         assert_eq!(got.items.len(), 2);
+    }
+
+    #[test]
+    fn exec_command_carries_tty_term_and_safe_name() {
+        let cmd = exec_command("web/api-1", "sh");
+        assert_eq!(cmd, "docker exec -i -t -e TERM=xterm-256color web/api-1 sh");
+        // 名字里的引号 / 分号 / 反引号一律被滤掉，拼不进命令
+        let safe = safe_container("web;rm -rf /`id`").expect("滤完仍有字符");
+        assert!(!safe.contains(';') && !safe.contains('`') && !safe.contains(' '));
+        assert!(safe_container(";;;").is_err(), "滤完为空要直接拒绝");
+    }
+
+    #[test]
+    fn exec_failure_names_the_real_reason() {
+        assert!(
+            exec_failure("Error response from daemon: Container abc is not running")
+                .contains("没在运行")
+        );
+        assert!(exec_failure("permission denied while trying to connect").contains("docker 组"));
+        assert!(exec_failure("Error: No such container: web").contains("不在了"));
+        assert!(exec_failure(
+            "OCI runtime exec failed: exec failed: exec: \"bash\": executable file not found"
+        )
+        .contains("既没有 sh 也没有 bash"));
+        // 认不出的原因：原样带出最后一行，不吞掉信息
+        assert!(exec_failure("something odd\n  boom  \n").contains("boom"));
+        assert!(exec_failure("").contains("原因未知"));
     }
 }

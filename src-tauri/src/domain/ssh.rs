@@ -1862,6 +1862,66 @@ fn spawn_session_pump(
     });
 }
 
+/// 在**已有**连接上再开一条通道，申请 PTY 后直接执行命令，不启 shell。
+///
+/// 给「进容器」用：容器会话与宿主机会话共用同一条 SSH 连接，因此不重新握手、
+/// 不重新认证、不用再输一遍密码或口令。新会话有自己的 PTY 事件循环与输入通道，
+/// 宿主机那条完全不受影响；关掉容器标签只是关这一条通道。
+///
+/// 这条会话**不挂 SFTP**：容器里没有 sftp subsystem，指向宿主机目录只会误导人。
+///
+/// # Errors
+///
+/// 宿主机会话不存在、通道打不开、PTY 申请被拒，或命令启动失败。
+pub(crate) async fn open_exec_session(
+    sink: Arc<dyn EventSink>,
+    state: &SshState,
+    host_id: &str,
+    command: &str,
+    cols: u32,
+    rows: u32,
+) -> AppResult<String> {
+    let handle = state.handle(host_id)?;
+
+    let channel = {
+        let h = handle.read().await;
+        h.channel_open_session()
+            .await
+            .map_err(|e| AppError::other(format!("打开会话通道失败：{e}")))?
+    };
+
+    channel
+        .request_pty(
+            true,
+            TERM_TYPE,
+            cols.clamp(*PTY_COLS_RANGE.start(), *PTY_COLS_RANGE.end()),
+            rows.clamp(*PTY_ROWS_RANGE.start(), *PTY_ROWS_RANGE.end()),
+            0,
+            0,
+            &[],
+        )
+        .await
+        .map_err(|e| AppError::other(format!("申请 PTY 失败：{e}")))?;
+
+    channel
+        .exec(true, command)
+        .await
+        .map_err(|e| AppError::other(format!("启动命令失败：{e}")))?;
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let (tx, rx) = mpsc::channel::<Cmd>(64);
+
+    spawn_session_pump(channel, rx, sink, id.clone());
+
+    state
+        .sessions
+        .lock()
+        .map_err(|_| AppError::other("会话表锁定失败"))?
+        .insert(id.clone(), SessionEntry { tx, handle });
+
+    Ok(id)
+}
+
 /// 建立连接并启动 PTY 事件循环。
 ///
 /// 只做业务：参数解包、错误映射、事件转发都在 `commands::ssh` 里完成。

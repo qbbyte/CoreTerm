@@ -57,6 +57,7 @@ pub fn run() {
             commands::checkup::checkup_scan,
             commands::docker::docker_list,
             commands::docker::docker_logs,
+            commands::docker::docker_exec_open,
             commands::host::known_hosts_path,
             commands::host::forget_host,
             commands::key::ssh_key_list,

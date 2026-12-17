@@ -46,8 +46,19 @@ export function findSessionMeta(id: string): SessionMeta | undefined {
   return (
     store.sessions.find((s) => s.id === id) ??
     store.adhocSessions.find((s) => s.id === id) ??
+    store.containerSessions.find((s) => s.id === id) ??
     store.localSessions.find((s) => s.id === id)
   );
+}
+
+/**
+ * 当前活动标签是不是「进容器」的会话。
+ *
+ * 这类标签只有终端：SFTP、资源监控、端口、防火墙、体检、容器列表全都读宿主机，
+ * 在容器标签上显示宿主机的数会被当成容器自己的，所以统一按「没有这些面板」处理。
+ */
+export function activeIsContainer(state = store): boolean {
+  return state.containerSessions.some((s) => s.id === state.activeTab);
 }
 
 export async function upsertSession(meta: SessionMeta) {
@@ -434,6 +445,8 @@ export function closeTab(id: string) {
   store.localSessions = store.localSessions.filter((s) => s.id !== id);
   // 快速连接的临时会话同理：不落盘，关标签即丢弃
   store.adhocSessions = store.adhocSessions.filter((s) => s.id !== id);
+  // 容器会话同样只活在这次运行里
+  store.containerSessions = store.containerSessions.filter((s) => s.id !== id);
   if (store.ui.saveAdhocId === id) store.ui.saveAdhocId = "";
 
   const wasActive = store.activeTab === id;

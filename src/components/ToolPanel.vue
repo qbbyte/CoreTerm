@@ -35,6 +35,18 @@ const ServerLogPanel = defineAsyncComponent(() => import("./logs/ServerLogPanel.
 const tab = computed(() => store.ui.toolTab);
 
 /**
+ * 活动标签是「进容器」的会话时，这一列整块换成一句说明。
+ *
+ * 这一列的每一页读的都是**宿主机**（CPU / 端口 / 防火墙 / 容器列表），
+ * 在容器标签上照常显示会被当成容器自己的数据，比空着更糟。
+ * 要看得切回宿主机会话的标签 —— 那里数据一直都在。
+ */
+const inContainer = computed(() => store.containerSessions.some((s) => s.id === store.activeTab));
+const containerName = computed(
+  () => store.containerSessions.find((s) => s.id === store.activeTab)?.name ?? ""
+);
+
+/**
  * 监控 / 转发 是常看的，排在前面；服务日志、日志、传输、网络在后。
  * 每页带一个图标，面板被拖窄时文字换成图标 —— 六个中文页签在 280px 里
  * 只能靠横向滚动，图标则一屏放得下，腾出的空间都留给内容。
@@ -104,7 +116,15 @@ function onTabsKey(e: KeyboardEvent) {
       </button>
     </div>
 
-    <SysPanel v-if="tab === 'sys'" class="tool-body" />
+    <!-- 容器标签：这一列全是宿主机的数据，换成一句说明而不是照常显示 -->
+    <div v-if="inContainer" class="tool-body ctn-note">
+      <p class="ctn-title">这是容器 {{ containerName }} 的终端</p>
+      <p class="ctn-sub">
+        监控、端口、防火墙、体检、容器列表读的都是宿主机 —— 在这儿显示会被当成容器自己的数据，
+        所以先收起来。切回宿主机会话的标签就能看。
+      </p>
+    </div>
+    <SysPanel v-else-if="tab === 'sys'" class="tool-body" />
     <CheckupPanel v-else-if="tab === 'checkup'" class="tool-body" />
     <DockerPanel v-else-if="tab === 'docker'" class="tool-body" />
     <ForwardDialog v-else-if="tab === 'forward'" class="tool-body" embedded />
@@ -209,6 +229,22 @@ function onTabsKey(e: KeyboardEvent) {
   flex: 1 1 auto;
   min-height: 0;
   border: 0;
+}
+
+/* 容器标签的说明块：占满内容区、居中偏上，读起来像一句提示而不是一个空白页 */
+.ctn-note {
+  padding: var(--s-4, 16px) var(--s-3);
+}
+.ctn-title {
+  margin: 0 0 6px;
+  font-size: var(--fs-12);
+  color: var(--c-text-primary);
+}
+.ctn-sub {
+  margin: 0;
+  font-size: var(--fs-11);
+  line-height: 1.65;
+  color: var(--c-text-tertiary);
 }
 
 /* 窄面板（约 460px 以下）：文字换图标，badge 挪到右上角当角标。

@@ -42,6 +42,7 @@ import { b64ToBytes, makeDecoder } from "../../utils/bytes";
 import { encodingLabel } from "../../utils/encoding";
 import { forgetHost, ptyInput, sshConnect, sshDisconnect } from "../../api/ssh";
 import { localOpen } from "../../api/localterm";
+import { dockerExecOpen } from "../../api/docker";
 
 export interface ConnectForm {
   host: string;
@@ -99,6 +100,9 @@ export function useConnection(opts: {
 
   /** 本地终端：没有远端、没有主机密钥，连上就是起一个本机 shell */
   const isLocal = computed(() => opts.meta.value?.kind === "local");
+
+  /** 进容器的会话：借宿主机会话的连接开一条通道，不走 ssh_connect */
+  const isContainer = computed(() => opts.meta.value?.kind === "container");
 
   let retryCount = 0;
   let retryTimer: number | null = null;
@@ -187,6 +191,13 @@ export function useConnection(opts: {
       }
       // 本地 shell 敲 `exit` 是自己结束，不是网络抖动：再起一个空 shell 只会莫名其妙
       if (isLocal.value) return;
+      // 容器里敲 `exit` 同理：容器会话结束就留在原地，退出前的输出往往是现场
+      if (isContainer.value) {
+        opts.term.value?.writeln(
+          "\r\n\x1b[90m[容器会话已结束，标签留着 —— 要看输出就往上翻]\x1b[0m"
+        );
+        return;
+      }
       // 非用户主动断开（网络抖动、服务器踢人、超时）才走自动重连
       scheduleRetry("连接已断开");
     });
@@ -299,10 +310,53 @@ export function useConnection(opts: {
     }
   }
 
+  /**
+   * 进容器：借宿主机会话的连接开一条 PTY 通道。
+   *
+   * 不重新握手、不重新认证 —— 宿主机会话还在，这一条就能起来；
+   * 宿主机那条已经断了（或标签已关）时给一句能懂的话，不硬连。
+   */
+  async function connectContainer() {
+    const m = opts.meta.value;
+    const hostId = m?.containerHostId ?? "";
+    const container = m?.containerName ?? "";
+    if (!hostId || !container) {
+      opts.errMsg.value = "这条容器会话不知道属于哪台机器，关掉后从「容器」页重新进";
+      return;
+    }
+    busy.value = true;
+    manualClose = false;
+    opts.errMsg.value = "";
+    setTabStatus(opts.tabId, "connecting");
+    const { cols, rows } = measurePty();
+    try {
+      const res = await dockerExecOpen(hostId, container, cols || undefined, rows || undefined);
+      opts.sessionId.value = res.sessionId;
+      setTabSession(opts.tabId, res.sessionId, `${container} · ${res.shell}`);
+      retryCount = 0;
+      clearRetryTimer();
+      await initSessionEvents();
+      await nextTick();
+      if (opts.active()) {
+        opts.fit.value?.fit();
+        opts.term.value?.focus();
+      }
+    } catch (e) {
+      setTabStatus(opts.tabId, "error");
+      opts.errMsg.value = (e as { message?: string })?.message ?? String(e);
+    } finally {
+      busy.value = false;
+    }
+  }
+
   async function connect(acceptFingerprint?: string, connOpts?: { auto?: boolean }) {
     if (busy.value) return;
     if (isLocal.value) {
       await connectLocal();
+      return;
+    }
+    if (isContainer.value) {
+      await connectContainer();
       return;
     }
     const form = opts.form.value;
@@ -512,7 +566,8 @@ export function useConnection(opts: {
     // 等一拍再连：终端实例与容器尺寸都在同一轮 mounted 里建，早连只能拿到默认 120x32。
     await nextTick();
     // 本地终端没有地址与凭据，打开标签就该直接可用，不必再点一次「连接」。
-    if (isLocal.value) {
+    // 容器会话同理：宿主机已经在连着，这条通道直接就开。
+    if (isLocal.value || isContainer.value) {
       await connect();
       return;
     }

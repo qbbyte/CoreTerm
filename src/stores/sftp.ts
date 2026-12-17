@@ -52,6 +52,12 @@ export function resetSftp(status: "idle" | "error" = "idle", error = "") {
 export async function syncSftp() {
   // 本地终端没有远端文件系统：当作没有会话，把面板清空即可
   const local = store.localSessions.some((s) => s.id === store.activeTab);
+  // 容器会话也没有 SFTP：容器里没有 sftp subsystem，
+  // 退回去列宿主机目录只会让人以为「看到的是容器里的文件」，不如直说
+  if (store.containerSessions.some((s) => s.id === store.activeTab)) {
+    resetSftp("error", "容器会话没有 SFTP：文件在宿主机上，切回宿主机会话的标签再看");
+    return;
+  }
   const id = local ? "" : store.conn.sessionId;
   if (!id) {
     resetSftp();

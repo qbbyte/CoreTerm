@@ -126,3 +126,6 @@ pub const CHECKUP_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// 容器日志：`docker logs --tail` 在日志很多时要读一会儿
 pub const DOCKER_LOG_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// 进容器前的 shell 探测：只跑一句 `echo`，超过这个时间就当探不出来
+pub const DOCKER_EXEC_TIMEOUT: Duration = Duration::from_secs(6);

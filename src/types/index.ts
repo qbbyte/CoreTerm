@@ -42,8 +42,17 @@ export interface SessionMeta {
   osDistro?: string;
   /** 远端系统的完整名称，例如 `Ubuntu 24.04.1 LTS` */
   osName?: string;
-  /** 会话类型：ssh（默认）| local（本机 shell，没有远端地址） */
-  kind?: "ssh" | "local";
+  /**
+   * 会话类型：ssh（默认）| local（本机 shell，没有远端地址）|
+   * container（进容器的交互会话，借用宿主机会话的连接，见 stores/containers.ts）
+   */
+  kind?: "ssh" | "local" | "container";
+  /** 容器会话：借用哪条宿主机会话的连接（sessionId，不落盘） */
+  containerHostId?: string;
+  /** 容器会话：容器名 */
+  containerName?: string;
+  /** 容器会话：宿主机会话的名字，标题栏里说清「哪台机器上的哪个容器」 */
+  containerHostName?: string;
   /** 本地终端的 shell 标识：`pwsh` / `powershell` / `cmd` / `wsl:Ubuntu` / `/bin/zsh` */
   localShell?: string;
   /**

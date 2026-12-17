@@ -86,6 +86,13 @@ export const store = reactive({
    * SFTP 都按会话取配置，所以仍要有一份能按 id 找到的元数据。关标签即丢弃。
    */
   adhocSessions: [] as SessionMeta[],
+  /**
+   * 进容器的会话：只活在这次运行里，借用宿主机会话的连接。
+   *
+   * 它没有自己的地址与凭据 —— 复用宿主机那条 SSH 连接再开一条通道，
+   * 所以关掉、重连都不影响宿主机标签。同样不写 `sessions.json`。
+   */
+  containerSessions: [] as SessionMeta[],
   sessionsLoaded: false,
   /** 没有任何主机的空目录路径（分组本身仍从会话现算，这里只补空目录） */
   emptyGroups: readEmptyGroups() as string[],

@@ -9,7 +9,7 @@
  */
 
 import { computed, onMounted, ref, watch } from "vue";
-import { Boxes, RefreshCw } from "lucide-vue-next";
+import { Boxes, CornerDownRight, RefreshCw } from "lucide-vue-next";
 
 import {
   containers,
@@ -17,6 +17,7 @@ import {
   containersLoading,
   dockerLogsCache,
   loadContainerLogs,
+  openContainerTab,
   refreshContainers,
   resetContainers,
   store,
@@ -30,6 +31,11 @@ const running = computed(
   () => (containers.value?.items ?? []).filter((c) => c.state === "running").length
 );
 
+/** 宿主机标签的名字：容器标签的标题要能看出「哪台机器上的容器」 */
+const hostName = computed(
+  () => store.tabs.find((t) => t.id === store.activeTab)?.name ?? store.conn.banner
+);
+
 function toggle(name: string) {
   if (open.value === name) {
     open.value = "";
@@ -37,6 +43,11 @@ function toggle(name: string) {
   }
   open.value = name;
   void loadContainerLogs(name);
+}
+
+/** 进容器：借当前宿主机会话的连接开一条新标签，不重新认证 */
+function enter(name: string) {
+  openContainerTab(store.conn.sessionId, hostName.value, name);
 }
 
 onMounted(() => {
@@ -96,6 +107,16 @@ watch(
             <span class="dot" :class="c.state === 'running' ? 'ok' : ''"></span>
             <span class="row-name ellipsis">{{ c.name }}</span>
             <span class="row-state">{{ c.state }}</span>
+            <!-- 只有跑着的容器能 exec；停着的给按钮点了也只会得到一句报错 -->
+            <button
+              v-if="c.state === 'running'"
+              class="enter"
+              title="在容器里开一个交互 shell（新标签，复用这条连接）"
+              @click.stop="enter(c.name)"
+            >
+              <CornerDownRight :size="11" :stroke-width="1.5" />
+              进容器
+            </button>
           </div>
           <div class="row-sub ellipsis" :title="`${c.image} · ${c.status}`">
             {{ c.image }} · {{ c.status }}
@@ -119,8 +140,8 @@ watch(
       </div>
 
       <p class="foot">
-        只读：不启动 / 停止 / 删除容器。要看实时输出或进容器，在终端里用
-        <span class="mono">docker logs -f</span> / <span class="mono">docker exec -it</span>。
+        只读：不启动 / 停止 / 删除容器。「进容器」是在容器里开一个交互 shell 的新标签， 共用这条 SSH
+        连接；容器里没有 SFTP，要看文件切回宿主机会话。
       </p>
     </div>
   </div>
@@ -226,6 +247,31 @@ watch(
   flex: 0 0 auto;
   font-size: var(--fs-11);
   color: var(--c-text-tertiary);
+}
+/* 进容器：默认淡淡的，行悬停才明显 —— 一行里最常做的是看，不是进 */
+.enter {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 5px;
+  margin-left: 2px;
+  font: inherit;
+  font-size: 10px;
+  color: var(--c-text-tertiary);
+  border: 1px solid var(--c-border-subtle);
+  border-radius: var(--r-xs);
+  opacity: 0;
+}
+.row:hover .enter,
+.enter:focus-visible {
+  opacity: 1;
+}
+.enter:hover {
+  color: var(--c-accent);
+  border-color: var(--c-border-strong);
+  background: var(--c-accent-soft);
 }
 .row-sub {
   font-size: var(--fs-11);
