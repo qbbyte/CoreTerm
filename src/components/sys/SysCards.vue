@@ -1,9 +1,13 @@
 <script setup lang="ts">
 /**
- * 四张资源卡片：负载 / CPU / 内存 / 磁盘。
+ * 四行资源指标：负载 / CPU / 内存 / 磁盘。
  *
- * 纯展示：只吃 `SysStats`，不自己发请求。窄窗下由 CSS 把环整体调小，
- * 卡片本身仍是四列，避免换成两行把抽屉撑爆。
+ * 纯展示：只吃 `SysStats`，不自己发请求。
+ *
+ * 为什么是四行而不是四张卡片：面板宽度常在 320–460px，四张大卡片纵向排开
+ * 每个要 100px 以上，第一屏只看得到这四个数字，下面的核心负载 / 分区 / 网络
+ * 全被推出视口。改成一行一个指标（环 + 名称 + 主值 + 说明）后整块约 190px，
+ * 一屏能看完监控页该看的东西；宽度富余时按两列排，不再把一行拉成一整屏。
  */
 
 import { computed } from "vue";
@@ -17,7 +21,7 @@ function ratio(used: number, total: number) {
   return total ? Math.min(100, Math.max(0, (used / total) * 100)) : 0;
 }
 
-/** 卡片上的紧凑体积：`5.2GB` / `512MB`，比 fmtSize 更适合当大字 */
+/** 卡片上的紧凑体积：`5.2GB` / `512MB`，比 fmtSize 更适合当主值 */
 function compact(n: number) {
   const g = n / 1024 ** 3;
   if (g >= 1) return `${g.toFixed(1)}GB`;
@@ -50,7 +54,7 @@ const diskText = computed(() =>
   disk.value ? `${compact(disk.value.used)} / ${compact(disk.value.total)}` : "—"
 );
 const diskLabel = computed(() => (disk.value ? `磁盘 ${disk.value.mount}` : "磁盘"));
-/** 卡片放不下设备名与可用量，塞进 tooltip */
+/** 一行放不下设备名与挂载细节，塞进 tooltip */
 const diskTip = computed(() =>
   disk.value
     ? `${disk.value.fs} → ${disk.value.mount}\n已用 ${compact(disk.value.used)} / ${compact(
@@ -58,80 +62,104 @@ const diskTip = computed(() =>
       )}\n可用 ${compact(disk.value.avail)}`
     : "磁盘"
 );
+
+interface Row {
+  key: string;
+  label: string;
+  /** 主值：一眼要看到的那个数 */
+  value: string;
+  /** 补充说明，宽度不够时先省略 */
+  meta: string;
+  pct: number;
+  tip: string;
+}
+
+const rows = computed<Row[]>(() => [
+  {
+    key: "load",
+    label: "负载",
+    value: loadText.value,
+    meta: `${load.value.toFixed(2)} · ${cores.value} 核`,
+    pct: loadPct.value,
+    tip: `1 分钟平均负载 ${load.value.toFixed(2)}，${cores.value} 核`,
+  },
+  {
+    key: "cpu",
+    label: "CPU",
+    value: `${cores.value} 核心`,
+    meta: `${props.stats.cpuPct.toFixed(1)}% 使用中`,
+    pct: props.stats.cpuPct,
+    tip: `CPU 占用 ${props.stats.cpuPct.toFixed(1)}%，${cores.value} 核`,
+  },
+  {
+    key: "mem",
+    label: "内存",
+    value: memText.value,
+    meta: swapText.value,
+    pct: memPct.value,
+    tip: `内存 ${memText.value}，可用 ${compact(props.stats.memAvail)}，缓存 ${compact(
+      props.stats.memCached
+    )}，${swapText.value}`,
+  },
+  {
+    key: "disk",
+    label: diskLabel.value,
+    value: diskText.value,
+    meta: disk.value ? `可用 ${compact(disk.value.avail)}` : "无分区数据",
+    pct: diskPct.value,
+    tip: diskTip.value,
+  },
+]);
 </script>
 
 <template>
-  <div class="cards">
-    <article class="card" :title="`1 分钟平均负载 ${load.toFixed(2)}，${cores} 核`">
-      <div class="info">
-        <span class="label">负载</span>
-        <strong class="big">{{ loadText }}</strong>
-        <span class="sub tabular">{{ load.toFixed(2) }} · {{ cores }} 核</span>
-      </div>
-      <SysRing :pct="loadPct" :size="88" :width="9" />
-    </article>
-
-    <article class="card" :title="`CPU 占用 ${stats.cpuPct.toFixed(1)}%`">
-      <div class="info">
-        <span class="label">CPU</span>
-        <strong class="big">{{ cores }} 核心</strong>
-        <span class="sub tabular">{{ stats.cpuPct.toFixed(1) }}% 使用中</span>
-      </div>
-      <SysRing :pct="stats.cpuPct" :size="88" :width="9" />
-    </article>
-
-    <article
-      class="card"
-      :title="`内存 ${memText}，可用 ${compact(props.stats.memAvail)}，缓存 ${compact(
-        props.stats.memCached
-      )}，${swapText}`"
-    >
-      <div class="info">
-        <span class="label">内存</span>
-        <strong class="big tabular">{{ memText }}</strong>
-        <span class="sub ellipsis">{{ swapText }}</span>
-      </div>
-      <SysRing :pct="memPct" :size="88" :width="9" />
-    </article>
-
-    <article class="card" :title="diskTip">
-      <div class="info">
-        <span class="label ellipsis">{{ diskLabel }}</span>
-        <strong class="big tabular">{{ diskText }}</strong>
-        <span class="sub tabular">{{ Math.round(diskPct) }}% 已用</span>
-      </div>
-      <SysRing :pct="diskPct" :size="88" :width="9" />
-    </article>
+  <div class="res">
+    <div class="rows">
+      <article v-for="r in rows" :key="r.key" class="row" :title="r.tip">
+        <SysRing :pct="r.pct" :size="40" :width="4" />
+        <span class="label ellipsis">{{ r.label }}</span>
+        <strong class="val tabular ellipsis">{{ r.value }}</strong>
+        <span class="meta tabular ellipsis">{{ r.meta }}</span>
+      </article>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.cards {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--s-2);
-  /* 面板是纵向 flex，卡片区不能被压扁，否则窄宽换行后会压到下一个区块上 */
-  flex: 0 0 auto;
-  min-height: 0;
-}
-
-.card {
-  display: flex;
-  align-items: center;
-  gap: var(--s-2);
-  min-width: 0;
-  padding: var(--s-2) var(--s-3);
+.res {
+  padding: 2px var(--s-2);
   border: 1px solid var(--c-border-subtle);
   border-radius: var(--r-md);
   background: var(--c-bg-surface);
+  /* 面板是纵向 flex，这一块不能被压扁 */
+  flex: 0 0 auto;
+  /* 按这一列的宽度重排（同一套组件既在 320px 面板里，也可能在更宽的浮层里）。
+     容器放在外层、网格放里层：容器不能查询自己 */
+  container-type: inline-size;
 }
 
-.info {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  flex: 1 1 auto;
+.rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.row {
+  display: grid;
+  /* 主值按内容占宽、说明吃掉剩余：窄列里先省略的是说明，不是那个数 */
+  grid-template-columns: 40px 34px minmax(0, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 44px;
+  /* 行间只留一条极淡的分隔，不做成四张卡片：卡片边框在窄列里太吵 */
+  border-top: 1px solid var(--c-border-subtle);
+}
+
+.row:first-child {
+  border-top: 0;
+}
+
+.row:hover {
+  background: var(--c-bg-hover);
 }
 
 .label {
@@ -139,79 +167,45 @@ const diskTip = computed(() =>
   color: var(--c-text-tertiary);
   letter-spacing: 0.02em;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-.big {
-  font-size: var(--fs-15);
+.val {
+  min-width: 0;
+  font-size: var(--fs-13);
   font-weight: 600;
   color: var(--c-text-primary);
-  line-height: 1.25;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-.sub {
+.meta {
+  min-width: 0;
   font-size: var(--fs-11);
   color: var(--c-text-tertiary);
+  text-align: right;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-/* 窄窗只缩小环，不换行：抽屉高度就那么点，两行会被裁掉 */
-@media (max-width: 1240px) {
-  .cards {
-    --ring-size: 68px;
-  }
-}
-@media (max-width: 980px) {
-  .cards {
-    --ring-size: 56px;
-  }
-  .big {
-    font-size: var(--fs-12);
-    letter-spacing: -0.01em;
-  }
-}
-
-/* 中宽（面板 460–1000px 都会落进来）：四列会把「2.1GB / 3.7GB」挤成省略号，
-   改成 2×2，环缩到 60px 把宽度让给文字 */
-@container (max-width: 1000px) {
-  .cards {
+/* 宽面板（浮层 / 大屏侧栏）：两列排，别把一行拉到一千多像素宽 */
+@container (min-width: 620px) {
+  .rows {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--s-3);
   }
-  .card {
-    padding: 6px 10px;
-  }
-  .card :deep(svg) {
-    width: 60px;
-    height: 60px;
-    flex: 0 0 auto;
-  }
-  .big {
-    font-size: var(--fs-13);
+
+  /* 两列时第一视觉行（前两条）没有上方分隔线 */
+  .row:nth-child(-n + 2) {
+    border-top: 0;
   }
 }
 
-/* 再窄就单列：两列也会把「8.6GB / 40.0GB」砍成省略号 */
-@container (max-width: 460px) {
-  .cards {
-    grid-template-columns: minmax(0, 1fr);
+/* 极窄（内容宽 ≤300px）：说明文字让位，环和主值留着 */
+@container (max-width: 300px) {
+  .row {
+    grid-template-columns: 40px 34px minmax(0, 1fr);
   }
-  .card {
-    padding: 6px var(--s-2);
-    gap: 6px;
-  }
-  .card :deep(svg) {
-    width: 44px;
-    height: 44px;
-    flex: 0 0 auto;
-  }
-  .big {
-    font-size: var(--fs-13);
+
+  .meta {
+    display: none;
   }
 }
 </style>
