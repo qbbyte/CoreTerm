@@ -1,11 +1,11 @@
 <script setup lang="ts">
 /**
- * 右侧工具面板：文件 / 监控 / 转发 / 传输 / 端口 共用一列。
+ * 右侧工具面板：监控 / 转发 / 服务日志 / 传输 / 网络 / 日志 共用一列。
  *
- * 为什么不再用底部抽屉：抽屉一展开就吃掉工作区整行高度，终端只剩十来行；
- * 挪到右侧竖排后，终端高度不受影响，几个页面也不会同时出现在一屏里互相挤。
- * 转发原本是个模态框，盖住终端才能配规则，收进页签后配规则时终端还看得见；
- * 面板拖窄到一行塞不下规则时，页签右上角可以再把它浮成独立窗口。
+ * 文件（SFTP）不在这一列了：它挪到了左列下半区（见 HostSidebar），
+ * 挨着会话树，切机器时文件区跟着换，不用再来回切页签。
+ * 这里剩下的都是「一眼看状态」的页：面板窄一点也不影响读，四列的规则表
+ * 实在塞不下时，页签右上角可以把它浮成独立窗口。
  */
 
 import { computed, defineAsyncComponent, markRaw } from "vue";
@@ -14,15 +14,13 @@ import {
   ArrowRightLeft,
   ChevronRight,
   FileClock,
-  FolderTree,
   Gauge,
   Network,
   ScrollText,
 } from "lucide-vue-next";
 
 import { store } from "../store";
-import SftpPane from "./SftpPane.vue";
-// 非默认页签按需加载：默认只打进「文件」页，其余页签首次切入时才拉分片
+// 非默认页签按需加载：默认只打进「监控」页，其余页签首次切入时才拉分片
 const PortPanel = defineAsyncComponent(() => import("./ports/PortPanel.vue"));
 const ForwardDialog = defineAsyncComponent(() => import("./sftp/ForwardDialog.vue"));
 const SysPanel = defineAsyncComponent(() => import("./sys/SysPanel.vue"));
@@ -33,18 +31,17 @@ const ServerLogPanel = defineAsyncComponent(() => import("./logs/ServerLogPanel.
 const tab = computed(() => store.ui.toolTab);
 
 /**
- * 前三页与设计稿一致（文件 / 监控 / 转发 / 日志），传输与端口排在后面。
+ * 监控 / 转发 是常看的，排在前面；服务日志、日志、传输、网络在后。
  * 每页带一个图标，面板被拖窄时文字换成图标 —— 六个中文页签在 280px 里
  * 只能靠横向滚动，图标则一屏放得下，腾出的空间都留给内容。
  */
 const tabs = [
-  { key: "files", label: "文件", icon: markRaw(FolderTree) },
   { key: "sys", label: "监控", icon: markRaw(Gauge) },
   { key: "forward", label: "转发", icon: markRaw(ArrowRightLeft) },
   { key: "svclog", label: "服务日志", icon: markRaw(FileClock) },
   { key: "log", label: "日志", icon: markRaw(ScrollText) },
   { key: "transfer", label: "传输", icon: markRaw(ArrowDownUp) },
-  { key: "ports", label: "端口", icon: markRaw(Network) },
+  { key: "ports", label: "网络", icon: markRaw(Network) },
 ] as const;
 
 const running = computed(() => store.transfers.filter((t) => t.status === "running").length);
@@ -101,8 +98,7 @@ function onTabsKey(e: KeyboardEvent) {
       </button>
     </div>
 
-    <SftpPane v-if="tab === 'files'" class="tool-body" />
-    <SysPanel v-else-if="tab === 'sys'" class="tool-body" />
+    <SysPanel v-if="tab === 'sys'" class="tool-body" />
     <ForwardDialog v-else-if="tab === 'forward'" class="tool-body" embedded />
     <ServerLogPanel v-else-if="tab === 'svclog'" class="tool-body" />
     <LogPanel v-else-if="tab === 'log'" class="tool-body" />

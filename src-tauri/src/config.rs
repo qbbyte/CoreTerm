@@ -77,6 +77,10 @@ pub const SYSMON_TIMEOUT: Duration = Duration::from_secs(6);
 /// 端口扫描的超时。`ss -p` 要遍历 `/proc/*/fd`，机器忙时比采样慢一些。
 pub const PORT_SCAN_TIMEOUT: Duration = Duration::from_secs(6);
 
+/// 防火墙探测的超时。`firewall-cmd` 要过 D-Bus、`ufw status` 要读一遍规则，
+/// 比端口扫描慢，但再慢就不值得等了，宁可报超时。
+pub const FIREWALL_TIMEOUT: Duration = Duration::from_secs(8);
+
 /// 系统识别（读 `/etc/os-release` + `uname -s`）的超时。只跑一次、输出几十字节，
 /// 但要在连上后的主流程里同步等结果，所以给得比采样更紧。
 pub const OS_PROBE_TIMEOUT: Duration = Duration::from_secs(4);

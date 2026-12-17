@@ -4,6 +4,7 @@
 //! 因此可以脱离应用运行时单独编译与测试。
 
 pub mod creds;
+pub mod firewall;
 pub mod localfs;
 pub mod localterm;
 pub mod logtail;

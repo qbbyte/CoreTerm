@@ -524,6 +524,19 @@
   color: var(--c-text-tertiary);
 }
 
+/* ---------------- 窄列（左列下半区） ----------------
+   300px 高里，32 工具栏 + 26 路径条 + 28 筛选 + 24 计数 = 110px 是死开销，列表只剩一半。
+   窄列里把计数行去掉（那里本来只有几屏文件），两行各压 2–4px，能多换出一行文件。 */
+.sftp.is-compact .sftp-foot {
+  display: none;
+}
+.sftp.is-compact .crumbs {
+  height: 24px;
+}
+.sftp.is-compact .sftp-filter {
+  height: 24px;
+}
+
 /* ---------------- 底部计数 ---------------- */
 .sftp .sftp-foot {
   display: flex;

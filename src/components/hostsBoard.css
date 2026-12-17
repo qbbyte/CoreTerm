@@ -128,168 +128,203 @@
   background: var(--c-accent-hover);
 }
 
-/* 分组树开关：常态是灰的，收起时给一点点底表示"这里是关着的" */
-.btn-icon {
-  display: grid;
-  place-items: center;
+/* 筛选行：「全部主机 / 最近连接」+ 新建分组，窄窗横滚而不是折行挤压 */
+.bchips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   flex: 0 0 auto;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--c-text-secondary);
+  padding: 8px var(--pad-panel-x) 0;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
-.btn-icon:hover {
-  background: var(--c-bg-hover);
+.bchips::-webkit-scrollbar {
+  display: none;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--c-border-subtle);
+  border-radius: 999px;
+  background: var(--c-bg-subtle);
+  font-size: var(--fs-11);
+  color: var(--c-text-secondary);
+  white-space: nowrap;
+}
+.chip:hover {
+  border-color: var(--c-border-strong);
   color: var(--c-text-primary);
 }
-.btn-icon.on {
+.chip.on {
+  border-color: transparent;
+  background: var(--c-accent-soft);
   color: var(--c-accent);
+}
+.chip-n {
+  font-size: 10px;
+  color: var(--c-text-disabled);
+  font-variant-numeric: tabular-nums;
+}
+.chip.on .chip-n {
+  color: var(--c-accent);
+  opacity: 0.8;
+}
+/* 拖到「全部主机」= 移出分组（或把分组挪到根级） */
+.chip.drop {
+  border-color: var(--c-accent);
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+  box-shadow: inset 0 0 0 1px var(--c-accent);
+}
+.chip-add {
+  border-style: dashed;
+  color: var(--c-text-tertiary);
+}
+.bhint {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding-left: 10px;
+  font-size: 10px;
+  color: var(--c-text-disabled);
+  white-space: nowrap;
 }
 
-/* 左树右表：分组是有层级的，一排放不下，也不再靠横滚 chips */
-.bbody {
-  display: flex;
-  flex: 1 1 auto;
-  min-height: 0;
-}
-.btree {
+.bmain {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  flex: 0 0 196px;
-  width: 196px;
-  padding: 8px 6px 14px;
-  border-right: 1px solid var(--c-border-subtle);
-  background: var(--c-bg-subtle);
-  overflow-y: auto;
-  scrollbar-width: thin;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
 }
-.tnode {
+
+/* 表头与数据行共用同一套列宽，保证 IP 一列对得齐。
+   分组铺成标题行时「分组」列是重复信息，只有搜索 / 最近连接才有它。 */
+.btable-head,
+.brow {
+  display: grid;
+  grid-template-columns:
+    28px minmax(0, 1fr) minmax(120px, 200px) minmax(96px, 150px)
+    82px 78px;
+  align-items: center;
+  gap: var(--s-2);
+}
+.bmain.flat .btable-head,
+.bmain.flat .brow {
+  grid-template-columns:
+    28px minmax(0, 1fr) minmax(120px, 200px) minmax(96px, 150px)
+    96px 82px 78px;
+}
+
+.btable-head {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 var(--pad-panel-x);
+  margin-top: 6px;
+  font-size: 10px;
+  color: var(--c-text-disabled);
+  letter-spacing: 0.04em;
+  border-bottom: 1px solid var(--c-border-subtle);
+}
+.col-main {
+  grid-column: 1 / 3;
+}
+
+/* 分组标题行：色条 + 折叠箭头 + 名字 + 数量，悬停露管理按钮 */
+.bgroup {
   display: flex;
   align-items: center;
-  gap: 4px;
-  flex: 0 0 auto;
-  height: 26px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: var(--r-xs);
-  background: transparent;
-  font-size: var(--fs-12);
+  gap: 5px;
+  height: 34px;
+  padding-left: var(--pad-panel-x);
+  padding-right: var(--pad-panel-x);
+  border-bottom: 1px solid var(--c-border-subtle);
+  background: var(--c-bg-subtle);
+  font-size: var(--fs-11);
   color: var(--c-text-secondary);
-  text-align: left;
   cursor: default;
 }
-.tnode:hover {
+.bgroup:hover {
   background: var(--c-bg-hover);
-  color: var(--c-text-primary);
 }
-.tnode.on {
-  background: var(--c-accent-soft);
-  color: var(--c-accent);
+/* 色条按根分组取色：同一棵子树的人一眼能归到一起 */
+.gbar {
+  flex: 0 0 3px;
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--tint);
 }
-.tnode.all {
-  margin-bottom: 3px;
-  font-weight: 500;
-}
-/* 最近连接是伪分组：和真目录隔开一档，点它只筛列表 */
-.tnode.recent {
-  margin-bottom: 5px;
-}
-/* 树顶那一行：标题 + 新建目录，压在「全部主机」上方 */
-.thead {
-  display: flex;
-  align-items: center;
-  flex: 0 0 auto;
-  height: 22px;
-  padding: 0 6px;
-}
-.tlabel {
-  flex: 1 1 auto;
-  font-size: 10px;
-  letter-spacing: 0.04em;
-  color: var(--c-text-disabled);
-}
-/* 未分组不是真分组，压暗一档 */
-.tnode.dim .tname {
-  color: var(--c-text-disabled);
-}
-.tnode.on.dim .tname {
-  color: var(--c-accent);
-}
-.tchev {
+.gchev {
   display: grid;
   place-items: center;
-  flex: 0 0 12px;
-  width: 12px;
-  height: 12px;
+  flex: 0 0 13px;
+  width: 13px;
+  height: 13px;
   color: var(--c-text-disabled);
 }
-.tchev svg {
+.gchev svg {
   transform: rotate(90deg);
-  transition: transform 0.12s ease;
+  transition: transform var(--dur-fast) var(--ease);
 }
-.tchev.closed svg {
+.bgroup.closed .gchev svg {
   transform: rotate(0deg);
 }
-.tchev.off {
-  visibility: hidden;
-}
-.tname {
-  flex: 1 1 auto;
+.gname {
+  flex: 0 1 auto;
   min-width: 0;
+  font-weight: 500;
+  color: var(--c-text-primary);
 }
-.tcount {
+.gcount {
   flex: 0 0 auto;
   font-size: 10px;
   color: var(--c-text-disabled);
 }
-.tnode.on .tcount {
-  color: var(--c-accent);
-  opacity: 0.75;
+/* 未分组是虚拟节点，不是真的分组，压暗一档 */
+.bgroup.ungrouped .gname {
+  color: var(--c-text-tertiary);
+  font-weight: 400;
 }
-/* 拖拽：可投放的目录描一圈虚边，正在拖的那一项半透明 */
-.tnode.drop {
+.bgroup.drop {
   background: var(--c-accent-soft);
   box-shadow: inset 0 0 0 1px var(--c-accent);
+}
+.bgroup.drop .gname,
+.bgroup.drop .gcount {
   color: var(--c-accent);
 }
-.tnode.drop .tname {
-  color: var(--c-accent);
-}
-.tnode.moving,
-.brow.moving {
+.bgroup.moving {
   opacity: 0.4;
 }
-/* 重命名：就地换成输入框，不改行高，避免整棵树跳一下 */
-.tinput {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 20px;
-  padding: 0 4px;
-  border: 1px solid var(--c-accent);
-  border-radius: var(--r-xs);
-  background: var(--c-bg-surface);
-  font: inherit;
-  font-size: var(--fs-12);
-  color: var(--c-text-primary);
-  outline: none;
+/* 新建完闪一下：让人确认它到底建在哪一层 */
+.bgroup.flash {
+  animation: gflash 1.2s var(--ease);
 }
-.tacts {
+@keyframes gflash {
+  from {
+    background: var(--c-accent-soft);
+  }
+  to {
+    background: var(--c-bg-subtle);
+  }
+}
+
+.gacts {
   display: none;
   align-items: center;
   gap: 1px;
-  flex: 0 0 auto;
+  margin-left: auto;
 }
-.tnode:hover .tacts,
-.tnode:focus-within .tacts,
-.tnode:focus-visible .tacts {
+.bgroup:hover .gacts,
+.bgroup:focus-within .gacts {
   display: flex;
 }
-.tnode:hover .tcount,
-.tnode:focus-within .tcount {
+.bgroup:hover .gcount,
+.bgroup:focus-within .gcount {
   display: none;
 }
 .tact {
@@ -308,74 +343,33 @@
   color: var(--c-text-primary);
 }
 
-.bmain {
+/* 新建分组的输入行：贴在父级标题下面，和标题同高，不改变行高换算 */
+.bcreate {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding-left: var(--pad-panel-x);
+  padding-right: var(--pad-panel-x);
+  border-bottom: 1px solid var(--c-border-subtle);
+  background: var(--c-bg-subtle);
+}
+.cicon {
+  flex: 0 0 auto;
+  color: var(--c-accent);
+}
+.tinput {
   flex: 1 1 auto;
   min-width: 0;
-  min-height: 0;
-}
-.bsub {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  flex: 0 0 auto;
-  padding: 8px var(--pad-panel-x) 0;
-}
-.bsub-name {
-  font-size: var(--fs-11);
-  font-weight: 500;
-  color: var(--c-text-secondary);
-}
-.bsub-n {
-  font-size: 10px;
-  color: var(--c-text-disabled);
-}
-.bsub-x {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 18px;
-  margin-left: 2px;
+  height: 22px;
   padding: 0 6px;
-  border: 1px solid var(--c-border-subtle);
-  border-radius: 999px;
-  background: var(--c-bg-subtle);
-  font-size: 10px;
-  color: var(--c-text-tertiary);
-}
-.bsub-x:hover {
-  border-color: var(--c-border-strong);
+  border: 1px solid var(--c-accent);
+  border-radius: var(--r-xs);
+  background: var(--c-bg-surface);
+  font: inherit;
+  font-size: var(--fs-12);
   color: var(--c-text-primary);
-}
-.bsub-hint {
-  font-size: 10px;
-  color: var(--c-text-disabled);
-}
-
-/* 表头与数据行共用同一套列宽，保证 IP 一列对得齐 */
-.btable-head,
-.brow {
-  display: grid;
-  grid-template-columns:
-    28px minmax(0, 1fr) minmax(120px, 200px) minmax(96px, 150px)
-    96px 82px 78px;
-  align-items: center;
-  gap: var(--s-2);
-}
-
-.btable-head {
-  flex: 0 0 auto;
-  height: 24px;
-  padding: 0 var(--pad-panel-x);
-  margin-top: 6px;
-  font-size: 10px;
-  color: var(--c-text-disabled);
-  letter-spacing: 0.04em;
-  border-bottom: 1px solid var(--c-border-subtle);
-}
-.col-main {
-  grid-column: 1 / 3;
+  outline: none;
 }
 
 .btable {
@@ -553,43 +547,19 @@
   color: var(--c-text-tertiary);
 }
 
-/* 窄一些的工作区按「分组树开着就先收分组列」的顺序让位：树里已经有层级了，
-   分组列纯属重复；树收起来时这一列必须留着，否则分组信息彻底看不见。 */
-@media (max-width: 1060px) {
-  .btree {
-    flex-basis: 168px;
-    width: 168px;
-  }
-}
-
+/* 窄一些的工作区先收「系统」列：主机名和状态比发行版名字重要 */
 @media (max-width: 980px) {
-  .bbody.tree-open .btable-head,
-  .bbody.tree-open .brow {
-    grid-template-columns: 28px minmax(0, 1fr) minmax(110px, 1fr) minmax(90px, 140px) 82px 78px;
-  }
-  .bbody.tree-open .cell-group,
-  .bbody.tree-open .col-group {
-    display: none;
-  }
-}
-
-@media (max-width: 880px) {
-  .btree {
-    flex-basis: 148px;
-    width: 148px;
-  }
-  .bbody .btable-head,
-  .bbody .brow {
-    grid-template-columns: 28px minmax(0, 1fr) minmax(110px, 1fr) minmax(90px, 120px) 82px 78px;
-  }
-  .bbody .cell-os,
-  .bbody .col-os {
-    display: none;
-  }
-  /* 再窄一档：树开着时连分组列一起收，表只剩主机/地址/状态 */
-  .bbody.tree-open .btable-head,
-  .bbody.tree-open .brow {
+  .btable-head,
+  .brow {
     grid-template-columns: 28px minmax(0, 1fr) minmax(110px, 1fr) 82px 78px;
+  }
+  .bmain.flat .btable-head,
+  .bmain.flat .brow {
+    grid-template-columns: 28px minmax(0, 1fr) minmax(110px, 1fr) 90px 82px 78px;
+  }
+  .col-os,
+  .cell-os {
+    display: none;
   }
 }
 

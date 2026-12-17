@@ -39,7 +39,9 @@ export function useHostDrag() {
   let dragEndedAt = 0;
 
   /**
-   * 这个目录能不能接住当前拖的东西。
+   * 这个投放目标能不能接住当前拖的东西。
+   *
+   * 根级（`全部主机` 那个 chip）：拖目录过来是「挪到根级」，拖主机过来是「移出分组」。
    *
    * 目录不能拖进自己肚子里 —— 路径前缀替换会把整棵树搬到一个已经不存在的位置，
    * 看起来像"分组凭空消失"，实际是数据被搬没了。
@@ -47,7 +49,7 @@ export function useHostDrag() {
   function canDrop(path: string, kind: "session" | "group" | "root"): boolean {
     const d = drag.value;
     if (!d) return false;
-    if (kind === "root") return d.kind === "group";
+    if (kind === "root") return true;
     if (d.kind === "session") return true;
     return d.path !== path && !isInside(path, d.path);
   }

@@ -1,16 +1,31 @@
 <script setup lang="ts">
 /**
- * 端口占用页（抽屉的第三个 tab）。
+ * 网络页（工具面板的「网络」标签）：端口占用 + 防火墙规则两个子视图。
  *
- * 挂载即扫描、卸载即停。进程名在普通用户下往往看不全，这种情况界面
- * 只在工具条上提示一句，不把「—」当成"没有进程"。
+ * 合在一页是因为它们本来就是同一个问题：端口在监听 ≠ 防火墙放行。所以端口
+ * 每一行末尾带一个状态点（放行 / 仅特定来源 / 未放行 / 不知道），切到防火墙
+ * 子视图能看到具体是哪条规则给的结论。
+ *
+ * 防火墙只读：改规则要 reload，`ufw enable` 时没放行 22 会把自己的连接一起
+ * 掐掉，这种操作留给面板和命令行，这里只负责看清楚。
  */
 
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { RefreshCw } from "lucide-vue-next";
+import { RefreshCw, ShieldCheck } from "lucide-vue-next";
 
-import { refreshPorts, startPortPolling, stopPortPolling, store } from "../../store";
+import {
+  portPolicy,
+  refreshFirewall,
+  refreshPorts,
+  startFirewallPolling,
+  startPortPolling,
+  stopFirewallPolling,
+  stopPortPolling,
+  store,
+} from "../../store";
+import type { PortEntry } from "../../types";
 
+const view = ref<"ports" | "fw">("ports");
 const filter = ref<"all" | "tcp" | "udp">("all");
 
 const all = computed(() => store.ports.entries);
@@ -27,80 +42,206 @@ const connected = computed(() => Boolean(store.conn.sessionId));
 /** 只在真有数据时提示权限，空列表提示这个会误导 */
 const showLimited = computed(() => store.ports.limited && all.value.length > 0);
 
+const fw = computed(() => store.fw);
+/** 防火墙数据可用时才标状态点，否则留空，不给人"都放行"的错觉 */
+const fwUsable = computed(() => fw.value.active && !fw.value.needRoot);
+
+const loading = computed(() => (view.value === "ports" ? store.ports.loading : store.fwLoading));
+
+function refresh() {
+  void refreshPorts();
+  void refreshFirewall();
+}
+
 function rowKey(p: { proto: string; port: number; pid: number; addr: string }) {
   return `${p.proto}-${p.port}-${p.pid}-${p.addr}`;
 }
 
-onMounted(() => startPortPolling());
-onUnmounted(() => stopPortPolling());
+/** 端口的防火墙处境 → 点的颜色与说明 */
+function policyOf(p: PortEntry) {
+  const policy = portPolicy(p.port, p.proto, fw.value);
+  const map = {
+    open: { cls: "ok", label: "已放行" },
+    limited: { cls: "part", label: "仅特定来源放行" },
+    blocked: { cls: "no", label: "防火墙未放行" },
+  } as const;
+  return policy ? map[policy] : { cls: "", label: "" };
+}
+
+const actionCls = (action: string) => {
+  const a = action.toLowerCase();
+  if (a === "allow" || a === "accept") return "ok";
+  if (a === "deny" || a === "drop" || a === "reject") return "no";
+  if (a === "limit") return "part";
+  return "";
+};
+
+const backendLabel = computed(() => {
+  const b = fw.value.backend;
+  if (b === "none") return "未检测到";
+  return b;
+});
+
+const stateLabel = computed(() => {
+  if (fw.value.needRoot) return "需 root";
+  if (fw.value.active) return "已启用";
+  if (fw.value.backend === "firewalld") return "未运行";
+  return "未启用";
+});
+
+onMounted(() => {
+  startPortPolling();
+  startFirewallPolling();
+});
+onUnmounted(() => {
+  stopPortPolling();
+  stopFirewallPolling();
+});
 
 // 切标签等于换了台机器，马上重扫，不等下一轮
 watch(
   () => store.conn.sessionId,
-  () => void refreshPorts()
+  () => {
+    void refreshPorts();
+    void refreshFirewall();
+  }
 );
 </script>
 
 <template>
   <div class="ports">
     <div class="bar">
-      <div class="segs">
-        <button class="seg" :class="{ on: filter === 'all' }" @click="filter = 'all'">
-          全部 <span class="tabular">{{ all.length }}</span>
+      <div class="segs views">
+        <button class="seg" :class="{ on: view === 'ports' }" @click="view = 'ports'">
+          端口 <span class="tabular">{{ all.length }}</span>
         </button>
-        <button class="seg" :class="{ on: filter === 'tcp' }" @click="filter = 'tcp'">
-          TCP <span class="tabular">{{ tcpCount }}</span>
-        </button>
-        <button class="seg" :class="{ on: filter === 'udp' }" @click="filter = 'udp'">
-          UDP <span class="tabular">{{ udpCount }}</span>
+        <button class="seg" :class="{ on: view === 'fw' }" @click="view = 'fw'">
+          <ShieldCheck :size="11" :stroke-width="1.5" class="seg-ico" />
+          防火墙 <span class="tabular">{{ fw.rules.length }}</span>
         </button>
       </div>
 
-      <span v-if="store.ports.source" class="src">来源 {{ store.ports.source }}</span>
+      <template v-if="view === 'ports'">
+        <div class="segs">
+          <button class="seg" :class="{ on: filter === 'all' }" @click="filter = 'all'">
+            全部
+          </button>
+          <button class="seg" :class="{ on: filter === 'tcp' }" @click="filter = 'tcp'">
+            TCP <span class="tabular">{{ tcpCount }}</span>
+          </button>
+          <button class="seg" :class="{ on: filter === 'udp' }" @click="filter = 'udp'">
+            UDP <span class="tabular">{{ udpCount }}</span>
+          </button>
+        </div>
+        <span v-if="store.ports.source" class="src">来源 {{ store.ports.source }}</span>
+      </template>
+
       <span class="grow"></span>
 
       <span
-        v-if="showLimited"
-        class="limited"
+        v-if="view === 'ports' && showLimited"
+        class="warn-txt"
         title="普通用户只能看到自己名下进程，用 root 连接可看全"
       >
         进程名需 root
       </span>
 
-      <button
-        class="refresh"
-        :class="{ busy: store.ports.loading }"
-        title="立即刷新"
-        @click="refreshPorts()"
-      >
+      <button class="refresh" :class="{ busy: loading }" title="立即刷新" @click="refresh()">
         <RefreshCw :size="12" :stroke-width="1.5" />
       </button>
     </div>
 
-    <div v-if="!connected" class="hint">连接一台主机后即可查看端口占用</div>
-    <div v-else-if="store.ports.error && !rows.length" class="hint">
-      {{ store.ports.error }}
-    </div>
-    <div v-else-if="!rows.length" class="hint">
-      {{ store.ports.loading ? "正在扫描…" : "没有监听中的端口" }}
-    </div>
-
-    <div v-else class="scroll-y list">
-      <div v-for="p in rows" :key="rowKey(p)" class="row">
-        <span class="port tabular">{{ p.port }}</span>
-        <span class="proto" :class="p.proto.startsWith('udp') ? 'is-udp' : 'is-tcp'">
-          {{ p.proto }}
-        </span>
-        <span class="addr mono ellipsis" :title="p.addr">{{ p.addr }}</span>
-        <span
-          class="proc ellipsis"
-          :title="p.process ? `${p.process}（pid ${p.pid}）` : '未知：可能需要 root 权限'"
-        >
-          {{ p.process || "—" }}
-          <span v-if="p.pid" class="pid tabular">{{ p.pid }}</span>
-        </span>
+    <!-- 端口 -->
+    <template v-if="view === 'ports'">
+      <div v-if="!connected" class="hint">连接一台主机后即可查看端口占用</div>
+      <div v-else-if="store.ports.error && !rows.length" class="hint">
+        {{ store.ports.error }}
       </div>
-    </div>
+      <div v-else-if="!rows.length" class="hint">
+        {{ store.ports.loading ? "正在扫描…" : "没有监听中的端口" }}
+      </div>
+
+      <div v-else class="scroll-y list">
+        <div v-for="p in rows" :key="rowKey(p)" class="row">
+          <span class="port tabular">{{ p.port }}</span>
+          <span class="proto" :class="p.proto.startsWith('udp') ? 'is-udp' : 'is-tcp'">
+            {{ p.proto }}
+          </span>
+          <span class="addr mono ellipsis" :title="p.addr">{{ p.addr }}</span>
+          <span
+            class="proc ellipsis"
+            :title="p.process ? `${p.process}（pid ${p.pid}）` : '未知：可能需要 root 权限'"
+          >
+            {{ p.process || "—" }}
+            <span v-if="p.pid" class="pid tabular">{{ p.pid }}</span>
+          </span>
+          <span
+            class="dot"
+            :class="fwUsable ? policyOf(p).cls : ''"
+            :title="fwUsable ? policyOf(p).label || '防火墙状态未知' : '没有可用的防火墙信息'"
+          ></span>
+        </div>
+      </div>
+    </template>
+
+    <!-- 防火墙 -->
+    <template v-else>
+      <div v-if="!connected" class="hint">
+        <div>连接一台主机后即可查看防火墙</div>
+      </div>
+
+      <template v-else>
+        <div class="fw-head">
+          <div class="fw-line">
+            <span class="fw-name">{{ backendLabel }}</span>
+            <span class="fw-state" :class="fw.active ? 'ok' : ''">{{ stateLabel }}</span>
+            <span v-if="fw.defaultZone" class="fw-zone">{{ fw.defaultZone }}</span>
+            <span class="grow"></span>
+            <span v-if="fw.truncated" class="warn-txt" title="规则太多，只显示了前面一部分">
+              已截断
+            </span>
+          </div>
+          <div v-if="fw.active && !fw.needRoot" class="fw-policy">
+            默认策略
+            <span class="mono">{{ fw.defaultIncoming || "—" }}</span> 入 /
+            <span class="mono">{{ fw.defaultOutgoing || "—" }}</span> 出
+          </div>
+          <div v-if="fw.note" class="fw-note">{{ fw.note }}</div>
+        </div>
+
+        <div v-if="fw.needRoot" class="hint">
+          <div>
+            {{ fw.error || "读取防火墙需要 root 权限" }}
+            <div class="sub">用 root 账号连接，或在该机器的 sudoers 里放开对应命令</div>
+          </div>
+        </div>
+        <div v-else-if="fw.error && !fw.rules.length" class="hint">{{ fw.error }}</div>
+        <div v-else-if="!fw.active" class="hint">
+          <div>
+            {{
+              fw.backend === "none"
+                ? "远端没有 ufw / firewalld / nftables / iptables"
+                : "防火墙当前未启用，入方向流量不受它限制"
+            }}
+            <div class="sub">云服务器的安全组在云控制台，不在服务器内部</div>
+          </div>
+        </div>
+        <div v-else-if="!fw.rules.length" class="hint">
+          <div>没有额外规则，一切按默认策略走</div>
+        </div>
+
+        <div v-else class="scroll-y list fw-list">
+          <div v-for="(r, i) in fw.rules" :key="`${i}-${r.target}-${r.action}`" class="rule">
+            <span class="act" :class="actionCls(r.action)">{{ r.action }}</span>
+            <span class="tgt mono ellipsis" :title="r.comment || r.target">{{ r.target }}</span>
+            <span class="rproto">{{ r.proto }}</span>
+            <span class="from ellipsis" :title="r.from">{{ r.from || "—" }}</span>
+          </div>
+        </div>
+
+        <div class="foot">只读 · 改规则请用面板或命令行</div>
+      </template>
+    </template>
   </div>
 </template>
 
@@ -119,6 +260,24 @@ watch(
   flex: 0 0 auto;
   height: 30px;
   padding: 0 var(--pad-panel-x);
+  /* 面板窄到 268px 时放不下四组胶囊：横向滚，别把中文折成一列 */
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.bar::-webkit-scrollbar {
+  display: none;
+}
+.bar > :not(.grow) {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* 窄面板里「来源 ss -tulnp」这种长串最占地方且不是每次都要看，先让它退场 */
+@container toolpanel (max-width: 430px) {
+  .src {
+    display: none;
+  }
 }
 
 .segs {
@@ -126,7 +285,16 @@ watch(
   gap: 2px;
 }
 
+/* 视图切换比协议过滤高一级：留一道分隔线，避免两组胶囊混在一起 */
+.views {
+  padding-right: var(--s-2);
+  border-right: 1px solid var(--c-border-subtle);
+}
+
 .seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   height: 22px;
   padding: 0 var(--s-2);
   border-radius: var(--r-xs);
@@ -142,12 +310,16 @@ watch(
   font-weight: 600;
 }
 
+.seg-ico {
+  flex: 0 0 auto;
+}
+
 .src {
   font-size: var(--fs-11);
   color: var(--c-text-tertiary);
 }
 
-.limited {
+.warn-txt {
   font-size: var(--fs-11);
   color: var(--c-warning);
 }
@@ -176,8 +348,8 @@ watch(
 
 .row {
   display: grid;
-  /* 端口和协议按内容给宽，地址定宽（超长省略），进程吃掉剩余空间 */
-  grid-template-columns: 52px 46px 150px minmax(120px, 1fr);
+  /* 端口和协议按内容给宽，地址定宽（超长省略），进程吃掉剩余空间，末尾一颗状态点 */
+  grid-template-columns: 52px 46px 150px minmax(120px, 1fr) 12px;
   align-items: center;
   gap: var(--s-2);
   height: 26px;
@@ -229,15 +401,148 @@ watch(
   color: var(--c-text-tertiary);
 }
 
+/* 防火墙状态点：绿=放行，黄=仅特定来源，红=未放行，灰=不知道 */
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--c-border-strong);
+  justify-self: center;
+}
+.dot.ok {
+  background: var(--c-success);
+}
+.dot.part {
+  background: var(--c-warning);
+}
+.dot.no {
+  background: var(--c-danger);
+}
+.fw-head {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: var(--s-2) var(--pad-panel-x);
+  background: var(--c-bg-surface);
+  border-bottom: 1px solid var(--c-border-subtle);
+}
+
+.fw-line {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+.fw-name {
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--c-text-primary);
+}
+
+.fw-state {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: var(--r-xs);
+  color: var(--c-text-tertiary);
+  background: var(--c-bg-subtle);
+}
+.fw-state.ok {
+  color: var(--c-success);
+  background: var(--c-success-soft);
+}
+
+.fw-zone {
+  font-size: 10px;
+  color: var(--c-text-tertiary);
+}
+
+.fw-policy,
+.fw-note {
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+}
+
+.fw-list {
+  min-height: 0;
+}
+
+.rule {
+  display: grid;
+  grid-template-columns: 46px minmax(70px, 1fr) 34px minmax(60px, 80px);
+  align-items: center;
+  gap: var(--s-2);
+  height: 26px;
+  padding: 0 var(--pad-panel-x);
+  border-bottom: 1px solid var(--c-border-subtle);
+  font-size: var(--fs-11);
+}
+.rule:hover {
+  background: var(--c-bg-hover);
+}
+
+.act {
+  font-size: 10px;
+  text-align: center;
+  padding: 1px 0;
+  border-radius: var(--r-xs);
+  color: var(--c-text-secondary);
+  background: var(--c-bg-subtle);
+}
+.act.ok {
+  color: var(--c-success);
+  background: var(--c-success-soft);
+}
+.act.no {
+  color: var(--c-danger);
+  background: var(--c-danger-soft);
+}
+.act.part {
+  color: var(--c-warning);
+  background: var(--c-warning-soft);
+}
+
+.tgt {
+  color: var(--c-text-primary);
+}
+
+.rproto {
+  font-size: 10px;
+  color: var(--c-text-tertiary);
+  text-align: center;
+}
+
+.from {
+  font-size: 10px;
+  color: var(--c-text-secondary);
+}
+
+.foot {
+  flex: 0 0 auto;
+  padding: 3px var(--pad-panel-x);
+  font-size: 10px;
+  color: var(--c-text-tertiary);
+  background: var(--c-bg-surface);
+  border-top: 1px solid var(--c-border-subtle);
+}
+
 .hint {
   display: flex;
   align-items: center;
   justify-content: center;
   flex: 1 1 auto;
-  padding: 0 var(--pad-panel-x);
+  padding: var(--s-3) var(--pad-panel-x);
   font-size: var(--fs-12);
   color: var(--c-text-tertiary);
   text-align: center;
   background: var(--c-bg-surface);
+}
+
+.sub {
+  margin-top: 4px;
+  font-size: 10px;
+  color: var(--c-text-tertiary);
+  opacity: 0.8;
 }
 </style>

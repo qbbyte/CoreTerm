@@ -4,6 +4,7 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { listen } from "@tauri-apps/api/event";
 import TitleBar from "./components/TitleBar.vue";
 import ActivityBar from "./components/ActivityBar.vue";
+import HostSidebar from "./components/HostSidebar.vue";
 import TerminalPane from "./components/TerminalPane.vue";
 import ToolPanel from "./components/ToolPanel.vue";
 import StatusBar from "./components/StatusBar.vue";
@@ -30,7 +31,7 @@ import {
   initLogTailEvents,
   closeTab,
   cycleTab,
-  focusHostSearch,
+  focusSessionSearch,
   jumpTab,
   pruneSessionLogs,
   setTransferLimit,
@@ -42,6 +43,9 @@ import type { AppNotice, AuthPrompt } from "./types";
 import { applyLayout, readLayout, useResizer } from "./composables/useResizer";
 
 const toolHandle = ref<HTMLElement | null>(null);
+const treeHandle = ref<HTMLElement | null>(null);
+/** 视口是否窄窗（≤1100）：这个宽度以下左列和工具面板都是浮层 */
+const narrow = ref(window.innerWidth <= 1100);
 /** 认证提问的监听句柄：退出时解绑 */
 let unlistenAuth: UnlistenFn | null = null;
 /** 应用级提示（目前是 ForwardAgent 失败）的监听句柄 */
@@ -51,11 +55,21 @@ let unlistenNotice: UnlistenFn | null = null;
 const { dragging: toolDragging } = useResizer(toolHandle, {
   axis: "x",
   cssVar: "--w-tool",
-  min: 280,
-  // 上限给到 760：双栏 SFTP 需要 560 以上才有意义
-  max: () => Math.max(320, Math.min(780, window.innerWidth - 56 - 620)),
+  min: 268,
+  // 上限给到 780：规则表 / 日志宽一点更好读，用户自己想拉宽就让他拉
+  max: () => Math.max(320, Math.min(780, window.innerWidth - 56 - 268 - 620)),
   invert: true,
   key: "tool",
+});
+
+/* 左列宽度：它贴着窗口左边，往右拖就是变宽，所以不 invert */
+const { dragging: treeDragging } = useResizer(treeHandle, {
+  axis: "x",
+  cssVar: "--w-tree",
+  min: 200,
+  // 左列再宽也就 420：它是「结构 + 名字」，不是第二张文件表
+  max: () => Math.max(240, Math.min(420, window.innerWidth - 56 - 268 - 460)),
+  key: "tree",
 });
 
 /** 宽窗里收起面板后必须有入口再打开，Ctrl+J 和左侧导航都能唤出 */
@@ -63,12 +77,77 @@ function toggleTool() {
   store.ui.toolOpen = !store.ui.toolOpen;
 }
 
-function onKeydown(e: KeyboardEvent) {
-  // Esc 只用来收起窄窗的工具浮层；没开浮层时不拦，留给终端里的 vim 之类
-  if (e.key === "Escape") {
-    if (store.ui.toolOpen && window.innerWidth <= 1100) {
-      e.preventDefault();
+/** 左列开关：Ctrl+Shift+B，或左侧导航的按钮 */
+function toggleTree() {
+  store.ui.treeOpen = !store.ui.treeOpen;
+}
+
+/**
+ * 窄窗里两块浮层互斥。
+ * 同时打开就是两层蒙版叠在终端上，谁也看不全；宽窗里它们是并列的列，本来就该共存，
+ * 所以这个互斥只管窄窗。
+ */
+watch(
+  () => store.ui.toolOpen,
+  (open) => {
+    if (open && narrow.value) store.ui.treeOpen = false;
+  }
+);
+watch(
+  () => store.ui.treeOpen,
+  (open) => {
+    if (open && narrow.value) store.ui.toolOpen = false;
+  }
+);
+
+/**
+ * 窄窗里切视图（主机库 / 终端 / 批量执行）时把左列浮层收掉。
+ * 不收的话，点了导航还是只看得到盖在上面的那棵树，看不出切换有没有生效。
+ */
+watch(
+  () => store.ui.workView,
+  () => {
+    if (narrow.value) store.ui.treeOpen = false;
+  }
+);
+
+/** resize 防抖句柄 */
+let resizeTimer = 0;
+
+/**
+ * 跨越 1100 断点时把浮层收掉。
+ * 不这么做的话：1440 宽开着左列，窗口一缩到 1000，左列从「一列」变成浮层，
+ * 直接盖在终端上，用户只会觉得界面坏了——这个判断以前只在 onMounted 做过一次。
+ */
+function onViewportResize() {
+  window.clearTimeout(resizeTimer);
+  resizeTimer = window.setTimeout(() => {
+    const now = window.innerWidth <= 1100;
+    if (now === narrow.value) return;
+    narrow.value = now;
+    if (now) {
       store.ui.toolOpen = false;
+      store.ui.treeOpen = false;
+    }
+  }, 160);
+}
+
+/** 窄窗里左列是浮层：连着机器了就该让开，别挡着终端 */
+function onTreeConnect() {
+  if (narrow.value) store.ui.treeOpen = false;
+}
+
+function onKeydown(e: KeyboardEvent) {
+  // Esc 只用来收起窄窗的浮层；没开浮层时不拦，留给终端里的 vim 之类
+  if (e.key === "Escape") {
+    if (narrow.value) {
+      if (store.ui.toolOpen) {
+        e.preventDefault();
+        store.ui.toolOpen = false;
+      } else if (store.ui.treeOpen) {
+        e.preventDefault();
+        store.ui.treeOpen = false;
+      }
     }
     return;
   }
@@ -84,9 +163,9 @@ function onKeydown(e: KeyboardEvent) {
     e.preventDefault();
     cycleTab(e.shiftKey ? -1 : 1);
   } else if (k === "f" && e.shiftKey) {
-    // Ctrl+Shift+F：跳到主机库并聚焦搜索（Ctrl+F 留给终端查找）
+    // Ctrl+Shift+F：左列开着就搜左列那棵树，收起时才跳到主机库（Ctrl+F 留给终端查找）
     e.preventDefault();
-    focusHostSearch();
+    focusSessionSearch();
   } else if (k === "t") {
     e.preventDefault();
     store.ui.editing = null;
@@ -97,6 +176,11 @@ function onKeydown(e: KeyboardEvent) {
   } else if (k === "j") {
     e.preventDefault();
     toggleTool();
+  } else if (k === "b" && e.shiftKey) {
+    // Ctrl+Shift+B：左列开关。不用 Ctrl+B —— readline / vim / tmux 都拿它当
+    // 「往前一个字符」或分屏前缀，抢了会让人以为终端坏了
+    e.preventDefault();
+    toggleTree();
   }
 }
 
@@ -125,14 +209,20 @@ onMounted(async () => {
     }
   );
   initLogTailEvents();
-  // 1280 以下默认收起工具面板：三列会挤到终端放不下一行命令。
-  // 用 Ctrl+J 或左侧导航随时能唤回来，所以不持久化这个判断。
-  if (window.innerWidth < 1280) store.ui.toolOpen = false;
+  // 窄窗默认收起左列与工具面板：1100 以下两者都是浮层，一进来就盖住终端没意义。
+  // 用 Ctrl+Shift+B / Ctrl+J 或左侧导航随时能唤回来，所以不持久化这个判断。
+  if (narrow.value) {
+    store.ui.toolOpen = false;
+    store.ui.treeOpen = false;
+  }
   // 布局尺寸必须在 .grid-shell 挂上去之后再写
   applyLayout(readLayout(), {
     tool: "--w-tool",
+    tree: "--w-tree",
+    files: "--h-files",
   });
   window.addEventListener("keydown", onKeydown);
+  window.addEventListener("resize", onViewportResize);
   // 认证提问由后端主动推送：不管从终端、分屏还是批量执行发起，都走同一个弹窗
   void listen<AuthPrompt>("auth:prompt", (e) => {
     store.authPrompt = e.payload;
@@ -149,6 +239,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown);
+  window.removeEventListener("resize", onViewportResize);
+  window.clearTimeout(resizeTimer);
   unlistenAuth?.();
   unlistenNotice?.();
 });
@@ -156,17 +248,37 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app-backdrop">
-    <div class="grid-shell" :data-tool="store.ui.toolOpen ? 'on' : 'off'">
+    <div
+      class="grid-shell"
+      :data-tool="store.ui.toolOpen ? 'on' : 'off'"
+      :data-tree="store.ui.treeOpen ? 'on' : 'off'"
+    >
       <TitleBar class="area-title" />
       <ActivityBar class="area-act" />
+      <HostSidebar class="area-tree" @connect="onTreeConnect" />
       <TerminalPane class="area-work" />
       <ToolPanel class="area-tool" />
       <StatusBar class="area-status" />
 
-      <!-- 窄窗工具浮层：点空白处收起 -->
-      <div v-if="store.ui.toolOpen" class="tool-scrim" @click="store.ui.toolOpen = false"></div>
+      <!-- 窄窗浮层蒙版：点空白处收起。宽窗里两块是并列的列，不需要这层（v-if 已判过） -->
+      <div
+        v-if="narrow && store.ui.toolOpen"
+        class="tool-scrim"
+        @click="store.ui.toolOpen = false"
+      ></div>
+      <div
+        v-if="narrow && store.ui.treeOpen"
+        class="tree-scrim"
+        @click="store.ui.treeOpen = false"
+      ></div>
 
       <!-- 分隔条：绝对定位压在网格线上，不参与网格分布 -->
+      <div
+        ref="treeHandle"
+        class="resizer resizer-col area-resizer-tree"
+        :class="{ 'is-dragging': treeDragging }"
+        title="拖动调整左列宽度，双击恢复默认"
+      ></div>
       <div
         ref="toolHandle"
         class="resizer resizer-col area-resizer-tool"

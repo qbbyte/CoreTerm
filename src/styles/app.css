@@ -73,26 +73,42 @@ button:disabled {
   width: 100vw;
   overflow: hidden;
   /* 尺寸都可被拖拽覆盖：JS 把用户拉的像素值写在 .grid-shell 的内联 style 上，
-     没拖过就走这里的默认值（56 / 1fr / 280–760，永不溢出）。 */
-  --w-tool: clamp(280px, 24vw, 760px);
+     没拖过就走这里的默认值（56 / 树 / 1fr / 工具，永不溢出）。 */
+  --w-tool: clamp(268px, 20vw, 380px);
   /* 收起工具面板时 --w-tool 还是用户拉的那个值，实际占位要单独一条 */
   --w-tool-cur: var(--w-tool);
-  grid-template-columns: var(--w-activitybar) minmax(0, 1fr) var(--w-tool-cur);
+  /* 左列：上面会话树、下面文件区。宽度比工具面板窄一档，它只放「结构 + 名字」 */
+  --w-tree: clamp(212px, 18vw, 300px);
+  --w-tree-cur: var(--w-tree);
+  /* 文件区默认高度：矮窗里自动收，用户拖动后由内联值接管 */
+  --h-files: clamp(180px, 38vh, 340px);
+  grid-template-columns: var(--w-activitybar) var(--w-tree-cur) minmax(0, 1fr) var(--w-tool-cur);
   grid-template-rows:
     var(--h-titlebar) minmax(0, 1fr)
     var(--h-statusbar);
   grid-template-areas:
-    "title title title"
-    "act work tool"
-    "status status status";
+    "title title title title"
+    "act tree work tool"
+    "status status status status";
 }
 
-/* 工具面板收起：第三列宽度归零，终端吃满 */
+/* 工具面板收起：第四列宽度归零，终端吃满 */
 .grid-shell[data-tool="off"] {
   --w-tool-cur: 0px;
 }
 .grid-shell[data-tool="off"] .area-tool {
   display: none;
+}
+
+/* 左列收起：第二列归零。终端与工具面板都在右侧，缩左边不动右边 */
+.grid-shell[data-tree="off"] {
+  --w-tree-cur: 0px;
+}
+/* 窄窗里左列是浮层（见下方 1100px 段），不能 display:none，只靠位移藏起来 */
+@media (min-width: 1101px) {
+  .grid-shell[data-tree="off"] .area-tree {
+    display: none;
+  }
 }
 
 .area-title {
@@ -116,6 +132,16 @@ button:disabled {
 .area-tool {
   grid-area: tool;
   margin: 8px 8px 8px 0;
+  border: 1px solid var(--c-border-subtle);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  background: var(--c-bg-surface);
+  box-shadow: var(--shadow-card);
+}
+/* 左列是两块拼起来的一张卡片：会话树在上、文件区在下，中间一条可拖的横缝 */
+.area-tree {
+  grid-area: tree;
+  margin: 8px 0 8px 8px;
   border: 1px solid var(--c-border-subtle);
   border-radius: var(--r-lg);
   overflow: hidden;
@@ -199,12 +225,55 @@ body.is-row-resizing * {
   display: none;
 }
 
+/* 左列与终端之间那条：用 left 定位，跟着树列宽度走 */
+.area-resizer-tree {
+  left: calc(var(--w-activitybar) + var(--w-tree-cur) - 3.5px);
+  top: var(--h-titlebar);
+  bottom: var(--h-statusbar);
+}
+.grid-shell[data-tree="off"] .area-resizer-tree {
+  display: none;
+}
+
 /* ---------------- 窄窗：工具面板从第三列改为覆盖式浮层 ----------------
    1100px 以下三列会把终端挤到放不下一行命令，这里让工具面板脱离网格，
    需要时从右侧滑出，终端拿回整块宽度。入口在左侧导航的「文件 / 监控」等项。 */
+
+/* 导航条在窄窗里回落成纯图标条：文字标签去掉，宽度还回内容区（组件里同步隐藏 .lbl）。
+   980 与主机库收「系统」列是同一条线，别再多一个断点。 */
+@media (max-width: 980px) {
+  :root {
+    --w-activitybar: 56px;
+  }
+}
+
 @media (max-width: 1100px) {
   .grid-shell {
-    grid-template-columns: var(--w-activitybar) minmax(0, 1fr) 0px;
+    grid-template-columns: var(--w-activitybar) 0px minmax(0, 1fr) 0px;
+  }
+  /* 左列同样脱出网格：从左边滑出，浮在终端上。
+     left 必须写 0 —— 绝对定位的网格项以「自己那一格」为包含块，这一格的左边
+     本来就在导航栏右侧；再减一次 --w-activitybar 会让它整体右移 56px，收起时
+     有半截压在导航栏图标上（实测右边停在 x=48）。 */
+  .area-tree {
+    position: absolute !important;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: min(272px, 84vw);
+    margin: 8px;
+    z-index: 27;
+    box-shadow: var(--shadow-side);
+    /* 卡片宽度 + 它离窗口左边的距离（导航栏 + 8px 边距）+ 4px 余量 —— 差一像素
+       都会留一条缝压在导航栏上 */
+    transform: translateX(calc(-100% - var(--w-activitybar) - 12px));
+    transition: transform var(--dur-base) var(--ease);
+  }
+  .grid-shell[data-tree="on"] .area-tree {
+    transform: none;
+  }
+  .area-resizer-tree {
+    display: none;
   }
   .area-tool {
     /* 组件自己的 scoped `.tool` 里写了 position: relative（给右键菜单定位），
@@ -229,18 +298,15 @@ body.is-row-resizing * {
   }
 }
 
-/* 只在窄窗浮层打开时出现 */
-.tool-scrim {
-  display: none;
+/* 窄窗浮层蒙版：左列与工具面板共用一套（是否渲染由 App 的 narrow 判断，
+   宽窗里两块是并列的列，蒙版根本不该存在，所以这里不写媒体查询）。
+   左边从导航栏之后开始：蒙版盖住导航栏的话，想切面板得先点两下（先关浮层）。 */
+.tool-scrim,
+.tree-scrim {
   position: absolute;
-  inset: var(--h-titlebar) 0 var(--h-statusbar) 0;
+  inset: var(--h-titlebar) 0 var(--h-statusbar) var(--w-activitybar);
   z-index: 25;
   background: var(--c-press);
-}
-@media (max-width: 1100px) {
-  .tool-scrim {
-    display: block;
-  }
 }
 
 /* ---------------- 矮窗：外框固定高度收一档 ----------------
@@ -280,6 +346,18 @@ body.is-row-resizing * {
   gap: var(--s-2);
   padding: var(--pad-panel-toolbar-y) var(--pad-panel-x);
   border-bottom: 1px solid var(--c-border-subtle);
+  /* 面板最窄到 268px：放不下时宁可横向滚，也不能把「全部继续」拆成五行 */
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.panel-toolbar::-webkit-scrollbar {
+  display: none;
+}
+/* 工具条里的每个控件都是整体：文字不拆行，宽度不被压缩；spacer 除外 */
+.panel-toolbar > :not(.grow) {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .panel-title {

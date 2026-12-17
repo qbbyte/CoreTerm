@@ -521,8 +521,49 @@ export interface PortList {
   error: string;
 }
 
-/** 一次 `exec` 通道的结果（批量执行用，不占终端、也不建 PTY） */
-export interface ExecOutput {
+/** 一条防火墙规则。四个后端的写法差别很大，这里只收敛出界面能对齐的几列。 */
+export interface FirewallRule {
+  /** allow / deny / reject / limit / drop / log / rule */
+  action: string;
+  /** 端口、端口段、服务名，或 nft/iptables 的原始表达式 */
+  target: string;
+  /** tcp / udp / any */
+  proto: string;
+  /** 来源：Anywhere 或网段；拿不到时为空 */
+  from: string;
+  /** firewalld 的区域名，其余后端为空 */
+  zone: string;
+  /** 原始行（ufw 注释、rich rule、nft 表达式） */
+  comment: string;
+}
+
+/** `firewall_status` 的返回值。 */
+export interface FirewallStatus {
+  /** ufw / firewalld / nftables / iptables / none */
+  backend: string;
+  /** 远端装了哪些后端 */
+  installed: string[];
+  active: boolean;
+  /** 入方向默认策略：deny / allow / reject / drop */
+  defaultIncoming: string;
+  defaultOutgoing: string;
+  defaultZone: string;
+  rules: FirewallRule[];
+  /** 装了但没权限读：ufw 常态，firewalld 不用 root */
+  needRoot: boolean;
+  /** 规则达到行数上限，只显示了前一部分 */
+  truncated: boolean;
+  error: string;
+  /** 主后端之外还有多少条裸 iptables 直连规则 */
+  rawRules: number;
+  /** 一句话结论 */
+  note: string;
+}
+
+/** 一条监听端口相对防火墙的处境 */
+export type PortPolicy = "" | "open" | "limited" | "blocked";
+
+/** 一次 `exec` 通道的结果（批量执行用，不占终端、也不建 PTY） */ export interface ExecOutput {
   stdout: string;
   stderr: string;
   /** 远端 shell 给出的退出码；拿不到时为 -1 */

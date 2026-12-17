@@ -12,6 +12,8 @@ import type {
   BatchResult,
   ConnStatus,
   FilePreviewState,
+  FirewallRule,
+  FirewallStatus,
   ForwardKind,
   ForwardRule,
   LocalEntry,
@@ -201,6 +203,26 @@ export const store = reactive({
   },
 
   /**
+   * 防火墙。跟着端口面板一起刷新（30 秒一轮），因为端口那一页的每一行都要
+   * 靠它标「放行 / 未放行」。只读：这里永远只有读到的状态，没有待提交的改动。
+   */
+  fw: {
+    backend: "none",
+    installed: [] as string[],
+    active: false,
+    defaultIncoming: "",
+    defaultOutgoing: "",
+    defaultZone: "",
+    rules: [] as FirewallRule[],
+    needRoot: false,
+    truncated: false,
+    error: "",
+    rawRules: 0,
+    note: "",
+  } as FirewallStatus,
+  fwLoading: false,
+
+  /**
    * 多机批量执行。命令、勾选的主机与结果都留在 store 里，
    * 切到终端看一眼再切回来不会白跑一遍。
    */
@@ -230,8 +252,10 @@ export const store = reactive({
      * 时变成从右侧滑出的浮层——两种情况共用这一个开关。
      */
     toolOpen: true,
-    /** 工具面板当前页签：文件 / 监控 / 传输 / 端口 */
-    toolTab: "files" as "files" | "sys" | "forward" | "svclog" | "transfer" | "ports" | "log",
+    /** 左列（会话树 + 文件区）是否展开。窄窗同样退化成左侧浮层 */
+    treeOpen: true,
+    /** 工具面板当前页签：监控 / 转发 / 服务日志 / 传输 / 网络 / 日志 */
+    toolTab: "sys" as "sys" | "forward" | "svclog" | "transfer" | "ports" | "log",
     /**
      * 工作区当前显示什么：终端标签页，还是主机库。
      * 会话列表不再常驻一列，切会话改走「主机库」这个页面。
@@ -239,6 +263,8 @@ export const store = reactive({
     workView: "terminal" as "terminal" | "hosts" | "batch",
     /** 请求主机库聚焦搜索框；主机库消费后自己置回 false */
     hostSearchFocus: false,
+    /** 请求左列窄树聚焦搜索框（Ctrl+Shift+F 在左列展开时走这条）；窄树消费后置回 false */
+    treeSearchFocus: false,
     /** 最近连接过的会话 id，倒序；只存 id，删掉的会话在加载时过滤 */
     recent: readRecent(),
     /** 快速连接打开标签后要聚焦密码框的标签 id，终端挂载时消费一次 */

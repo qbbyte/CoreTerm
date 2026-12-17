@@ -154,26 +154,29 @@ function retryTitle(id: string): string {
         </button>
       </div>
       <span class="grow"></span>
-      <button
-        class="link"
-        :disabled="filter === 'failed' ? !failedCount : !resumableCount"
-        @click="resumeAction"
-      >
-        {{ filter === "failed" ? "全部重试" : "全部继续" }}
-      </button>
-      <button
-        class="link icon-link"
-        :disabled="!runningCount"
-        title="全部暂停"
-        aria-label="全部暂停"
-        @click="pauseAll"
-      >
-        <Pause :size="11" :stroke-width="1.5" />
-      </button>
-      <button class="link" :disabled="!cancelableCount" @click="cancelAll">全部取消</button>
-      <button class="link" :disabled="!store.transfers.length" @click="clearFinished">
-        清空已完成
-      </button>
+      <!-- 四个批量动作打包成一组：面板窄到底时整组换到第二行，而不是每个字各占一行 -->
+      <div class="tb-actions">
+        <button
+          class="link"
+          :disabled="filter === 'failed' ? !failedCount : !resumableCount"
+          @click="resumeAction"
+        >
+          {{ filter === "failed" ? "全部重试" : "全部继续" }}
+        </button>
+        <button
+          class="link icon-link"
+          :disabled="!runningCount"
+          title="全部暂停"
+          aria-label="全部暂停"
+          @click="pauseAll"
+        >
+          <Pause :size="11" :stroke-width="1.5" />
+        </button>
+        <button class="link" :disabled="!cancelableCount" @click="cancelAll">全部取消</button>
+        <button class="link" :disabled="!store.transfers.length" @click="clearFinished">
+          清空已完成
+        </button>
+      </div>
     </div>
 
     <div class="scroll-y rows">
@@ -181,6 +184,7 @@ function retryTitle(id: string): string {
         <template v-for="t in list" :key="t.id">
           <div
             class="task"
+            :title="`${t.name} · ${t.target}`"
             :class="{
               'drag-over': dragOverId === t.id && dragId !== t.id,
               dragging: dragId === t.id,
@@ -398,6 +402,45 @@ function retryTitle(id: string): string {
   color: var(--c-danger);
   font-size: 9px;
   line-height: 12px;
+}
+
+/* 批量动作打包成一组：宽面板里还是贴着右边的一条，窄面板里整组换到第二行 */
+.tb-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+/* 工具面板窄到 430 以下（默认就是 268–380）：工具条整体换行，任务行砍掉次要列。
+   不这么做的话，「全部继续」会在 268px 里被逐字折成五行 —— 中文没有断词点，
+   不加 nowrap 就按字拆。 */
+@container toolpanel (max-width: 430px) {
+  .panel-toolbar {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 32px;
+    row-gap: 2px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+  .tb-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .task {
+    grid-template-columns: 12px 16px minmax(0, 1fr) auto auto;
+    gap: 6px;
+  }
+  /* 路径与速度进标题（悬停可看），单任务限速在这种宽度下没有位置，全局限速仍在设置里 */
+  .tpath,
+  .tspeed,
+  .tlimit {
+    display: none;
+  }
+  .failed-list {
+    padding-left: 28px;
+  }
 }
 
 .rows {

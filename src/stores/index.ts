@@ -32,6 +32,7 @@ export * from "./broadcast";
 export * from "./sysmon";
 export * from "./logtail";
 export * from "./ports";
+export * from "./firewall";
 export * from "./transfer";
 export * from "./transferQueue";
 export * from "./credential";
@@ -43,12 +44,15 @@ export * from "./batch";
 export type {
   ConnStatus,
   DiskStat,
+  FirewallRule,
+  FirewallStatus,
   ForwardKind,
   ForwardRule,
   HopConfig,
   LocalFileInfo,
   PortEntry,
   PortList,
+  PortPolicy,
   ProcStat,
   ProxyConfig,
   RemoteEntry,

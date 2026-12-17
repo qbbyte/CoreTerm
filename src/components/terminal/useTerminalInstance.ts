@@ -20,7 +20,7 @@ import {
   broadcastInput,
   createLineTracker,
   cycleTab,
-  focusHostSearch,
+  focusSessionSearch,
   jumpTab,
   recordCommand,
   setTermTheme,
@@ -220,11 +220,11 @@ export function useTerminalInstance(opts: {
         opts.onOpenSearch();
         return false;
       }
-      // Ctrl+Shift+F：跳到主机库搜索。必须在这里掐断，否则控制字符会发给远端
+      // Ctrl+Shift+F：搜会话。必须在这里掐断，否则控制字符会发给远端
       if (ctrl && ev.shiftKey && ev.code === "KeyF") {
         ev.preventDefault();
         ev.stopPropagation();
-        focusHostSearch();
+        focusSessionSearch();
         return false;
       }
       // Ctrl+Shift+H：命令历史。不用 Ctrl+R —— 那是 shell 自己的反向搜索

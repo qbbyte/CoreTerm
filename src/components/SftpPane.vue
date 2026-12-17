@@ -38,6 +38,14 @@ import SftpToolbar from "./sftp/SftpToolbar.vue";
 import { useDragUpload } from "./sftp/useDragUpload";
 import { useFileActions, type EditingState } from "./sftp/useFileActions";
 
+/**
+ * compact：塞在左列下半区（约 220–300px 宽、高度也只有两三百）时用。
+ * 双栏在这么窄的地方两边都只剩半列文件名的宽度，等于谁都看不清，所以直接禁掉；
+ * 面板自带的「拖动文件到此处上传」大块提示也不给了，把高度全留给列表。
+ */
+const props = withDefaults(defineProps<{ compact?: boolean }>(), { compact: false });
+const dual = computed(() => !props.compact && store.sftp.dual);
+
 const rootRef = ref<HTMLElement>();
 const connected = computed(() => store.conn.status === "online");
 const ready = computed(() => store.sftp.status === "ready");
@@ -105,10 +113,10 @@ const editState = computed(() => {
 </script>
 
 <template>
-  <aside ref="rootRef" class="panel sftp" :class="{ 'is-dual': store.sftp.dual }">
-    <LocalFileList v-if="store.sftp.dual" class="local-side" />
+  <aside ref="rootRef" class="panel sftp" :class="{ 'is-dual': dual, 'is-compact': compact }">
+    <LocalFileList v-if="dual" class="local-side" />
     <!-- 双栏中间一列：把「选中 → 传到对面」做成两个明确的方向按钮 -->
-    <div v-if="store.sftp.dual" class="dual-mid">
+    <div v-if="dual" class="dual-mid">
       <button
         class="dual-btn"
         title="把选中的本机文件上传到当前远端目录"
@@ -131,7 +139,8 @@ const editState = computed(() => {
         :ready="ready"
         :connected="connected"
         :has-selection="!!selectedEntry"
-        :dual="store.sftp.dual"
+        :dual="dual"
+        :compact="compact"
         @upload="doUpload"
         @upload-dir="doUploadDir"
         @download="doDownload"
@@ -191,8 +200,8 @@ const editState = computed(() => {
 
         <SftpFileList @contextmenu="openCtx" />
 
-        <!-- 整块面板都能接收拖拽，这里只是把"可以拖"这件事说出来 -->
-        <div class="sftp-dropzone">
+        <!-- 整块面板都能接收拖拽，这里只是把"可以拖"这件事说出来；窄列里省掉这一行 -->
+        <div v-if="!compact" class="sftp-dropzone">
           <CloudUpload :size="14" :stroke-width="1.5" />
           拖动文件到此处上传
         </div>
@@ -203,7 +212,7 @@ const editState = computed(() => {
           >
           <span v-else class="dim">{{ store.sftp.entries.length }} 项</span>
           <span class="grow"></span>
-          <span class="dim move-hint">可拖动文件到文件夹上移动</span>
+          <span v-if="!compact" class="dim move-hint">可拖动文件到文件夹上移动</span>
         </div>
       </template>
 

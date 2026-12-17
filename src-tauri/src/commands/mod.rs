@@ -12,6 +12,7 @@
 pub mod batch;
 pub mod credential;
 pub mod desktop;
+pub mod firewall;
 pub mod forward;
 pub mod host;
 pub mod key;

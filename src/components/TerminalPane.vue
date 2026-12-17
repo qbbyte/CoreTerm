@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import HostsBoard from "./HostsBoard.vue";
 import BatchBoard from "./BatchBoard.vue";
+import WelcomeBoard from "./WelcomeBoard.vue";
 import TerminalView from "./TerminalView.vue";
 import { closeSplit, splitOf, splitPaneId, store, toggleSplit } from "../store";
 
@@ -11,14 +12,14 @@ const splitDir = computed(() => splitOf(store.activeTab));
 /** 工作区此刻显示终端、主机库还是批量执行页；切走时终端只是藏起来，连接不断 */
 const showTerm = computed(() => store.ui.workView === "terminal" && tabs.value.length > 0);
 /**
- * 主机库同时承担「终端的空状态」：停在这个视图但一个标签都没有时，
- * 与其给一块空白，不如直接给可操作的主机清单。
- * 注意不能再写成 `|| !tabs.length` —— 那会把批量执行页也一起顶掉，
- * 三个导航按钮点下去就全长得一样了。
+ * 主机库只在自己这一页出现（主动点「主机库」或 `Ctrl+Shift+F` 进来）。
+ * 终端的空状态改成轻量的欢迎页 —— 左列已经有会话树了，再在中间铺一张带分组树的
+ * 宽表，同一屏会出现两棵树，用户还得先分辨它们是不是一回事。
+ * 注意不能再写成 `|| !tabs.length`：那会把批量执行页也一起顶掉。
  */
-const showHosts = computed(
-  () => store.ui.workView === "hosts" || (store.ui.workView === "terminal" && !tabs.value.length)
-);
+const showHosts = computed(() => store.ui.workView === "hosts");
+/** 停在终端视图但一个标签都没有：给欢迎页，不是空白也不是主机库 */
+const showWelcome = computed(() => store.ui.workView === "terminal" && !tabs.value.length);
 const showBatch = computed(() => store.ui.workView === "batch");
 
 const gridRef = ref<HTMLElement | null>(null);
@@ -73,6 +74,7 @@ function dragEnd() {
 
         <!-- 没有标签、主动切到主机库、或进了批量执行页时，终端让位 -->
         <HostsBoard v-if="showHosts" class="board-layer" />
+        <WelcomeBoard v-else-if="showWelcome" class="board-layer" />
         <BatchBoard v-else-if="showBatch" class="board-layer" />
       </div>
 

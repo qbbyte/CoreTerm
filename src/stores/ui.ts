@@ -63,7 +63,7 @@ export function focusActiveTerminal() {
 }
 
 /**
- * 切到主机库并聚焦搜索框（Ctrl+Shift+F）。
+ * 切到主机库并聚焦搜索框。
  *
  * 用一次性标记而不是计数器：主机库是被 `v-if` 挂载的，切过去时组件才刚创建，
  * 计数器在挂载那一刻已经加过了，监听器赶不上；标记在挂载后仍为 true，`immediate` 能接住。
@@ -71,6 +71,21 @@ export function focusActiveTerminal() {
 export function focusHostSearch() {
   store.ui.workView = "hosts";
   store.ui.hostSearchFocus = true;
+}
+
+/**
+ * 聚焦搜索框（Ctrl+Shift+F）。
+ *
+ * 左列展开时搜的是左列那棵树（它就是给「切机器」用的，搜索框就在手边）；
+ * 左列收起时才切到主机库 —— 那里是管理动作的地盘，不切过去就没有搜索框。
+ * 用一次性标记而不是计数器，原因同 {@link focusHostSearch}。
+ */
+export function focusSessionSearch() {
+  if (store.ui.treeOpen) {
+    store.ui.treeSearchFocus = true;
+    return;
+  }
+  focusHostSearch();
 }
 
 /** 把一段文本交给活动终端，粘贴到当前命令后面（不自动回车） */
